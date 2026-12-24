@@ -87,7 +87,7 @@ fn main() -> anyhow::Result<()> {
             Arg::new("glycan")
                 .long("glycan")
                 .action(clap::ArgAction::SetTrue)
-                .help("Enable intact glycopeptide search and diagnostic oxonium triage (Arbor Glyco-Sage)"),
+                .help("Enable intact glycopeptide search and diagnostic oxonium triage (Sage-Glycoproteomics)"),
         )
         .arg(
             Arg::new("fragmentation")

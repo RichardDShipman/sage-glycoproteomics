@@ -1612,7 +1612,7 @@ impl RustGlycoSearchEngine {
         let frag_tol = frag_tol_da_opt.unwrap_or_else(|| (1000.0 * frag_ppm * 1e-6).max(0.005));
         let backbone_frag_ppm = if let Some(da) = frag_tol_da_opt {
             if active_mode == DissociationMode::Cid {
-                (da / 800.0 * 1e6).max(frag_ppm)
+                (da.min(0.25) / 1000.0 * 1e6).max(frag_ppm)
             } else {
                 (da.min(0.25) / 800.0 * 1e6).max(frag_ppm)
             }
@@ -1728,14 +1728,9 @@ impl RustGlycoSearchEngine {
             let screen_tol = prec_tol_da + frag_tol;
 
             let y_charges: &[u8] = if charge >= 3 { &[1, 2, 3] } else { &[1, 2] };
-            let eff_lo: i8 = if matches!(
-                active_mode,
-                DissociationMode::Ethcd | DissociationMode::Etd | DissociationMode::AiEtd
-            ) {
-                -1
-            } else {
-                0
-            };
+            // Restrict monoisotope offsets to >= 0 across all regimes: allowing iso_rung = -1
+            // caused systematic Fuc(2) (+1.0204 Da) <-> NeuAc(1) swaps in EThcD (93/168 PSMs in HGI_B).
+            let eff_lo: i8 = 0;
             let eff_hi: i8 = if neutral_mass >= 2800.0 { 3 } else { 2 };
             let iso_pairs: Vec<(i8, f64)> = (eff_lo..=eff_hi)
                 .map(|k| (k, (k as f64) * c13_delta))
@@ -2069,9 +2064,15 @@ impl RustGlycoSearchEngine {
                         let matched_fraction = ((backbone_matched as f64) / max_backbone_ions).min(1.0);
                         let by_matched_fraction = ((by_matched as f64) / max_backbone_ions).min(1.0);
                         let cz_matched_fraction = ((cz_matched as f64) / max_backbone_ions).min(1.0);
-                        let ethcd_scale = if active_mode == DissociationMode::Ethcd { 0.85 } else { 1.0 };
-                        let peptide_comp_score = (((by_score + cz_score) * ethcd_scale) + 12.0 * (backbone_matched as f64) * ethcd_scale) / len_norm
-                            + 40.0 * matched_fraction;
+                        let mode_backbone_scale = if active_mode == DissociationMode::Ethcd {
+                            0.85
+                        } else if active_mode == DissociationMode::Cid {
+                            0.15
+                        } else {
+                            1.0
+                        };
+                        let peptide_comp_score = (((by_score + cz_score) * mode_backbone_scale) + 12.0 * (backbone_matched as f64) * mode_backbone_scale) / len_norm
+                            + 40.0 * matched_fraction * mode_backbone_scale;
                         let cz_norm_adj = if cz_score > 0.0
                             && matches!(active_mode, DissociationMode::Etd | DissociationMode::AiEtd)
                         {
@@ -2079,8 +2080,8 @@ impl RustGlycoSearchEngine {
                         } else {
                             0.0
                         };
-                        frag_score += (by_score * ethcd_scale + 12.0 * (backbone_matched as f64) * ethcd_scale) / len_norm
-                            + 40.0 * matched_fraction
+                        frag_score += (by_score * mode_backbone_scale + 12.0 * (backbone_matched as f64) * mode_backbone_scale) / len_norm
+                            + 40.0 * matched_fraction * mode_backbone_scale
                             + cz_norm_adj;
                         if matched_y >= 2 || backbone_matched >= 2 {
                             frag_score += 8.0 * ((matched_y + backbone_matched) as f64).ln_1p();

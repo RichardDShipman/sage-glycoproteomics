@@ -175,7 +175,7 @@ impl Runner {
 
         if let Some(ref glycan_params) = parameters.glycan {
             info!(
-                "Arbor Glyco-Sage enabled: mode={:?}, fragmentation={:?}, tol_1_k0={:.3}, triage={}, core_fragments={}, min_score={:.1}",
+                "Sage-Glycoproteomics enabled: mode={:?}, fragmentation={:?}, tol_1_k0={:.3}, triage={}, core_fragments={}, min_score={:.1}",
                 glycan_params.mode,
                 glycan_params.fragmentation_mode,
                 glycan_params.tolerance_1_k0,
