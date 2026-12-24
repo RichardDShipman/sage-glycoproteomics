@@ -125,6 +125,37 @@ impl Runner {
             info!("merged {} contaminant sequences from `{}` (tag `{}`)", crap_count, crap_path, tag);
         }
 
+        // Automatically configure c/z ions for base Sage unoccupied search in EThcD/ETD modes
+        if let Some(ref g) = parameters.glycan {
+            if g.include_unoccupied {
+                match g.fragmentation_mode {
+                    sage_core::glycan::DissociationMode::Ethcd => {
+                        for k in [sage_core::ion_series::Kind::C, sage_core::ion_series::Kind::Z] {
+                            if !parameters.database.ion_kinds.contains(&k) {
+                                parameters.database.ion_kinds.push(k);
+                            }
+                        }
+                        info!(
+                            "include_unoccupied: auto-configured base Sage ion_kinds={:?} for EThcD",
+                            parameters.database.ion_kinds
+                        );
+                    }
+                    sage_core::glycan::DissociationMode::Etd
+                    | sage_core::glycan::DissociationMode::AiEtd => {
+                        parameters.database.ion_kinds = vec![
+                            sage_core::ion_series::Kind::C,
+                            sage_core::ion_series::Kind::Z,
+                        ];
+                        info!(
+                            "include_unoccupied: auto-configured base Sage ion_kinds={:?} for ETD/AI-ETD",
+                            parameters.database.ion_kinds
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         let database = if parameters.glycan.as_ref().map(|g| !g.include_unoccupied).unwrap_or(false) {
             let peptides = parameters.database.digest(&fasta);
             IndexedDatabase {
@@ -2456,9 +2487,15 @@ impl Runner {
         };
 
         for p in occupied_psms {
+            let internal_n = count_n_sequons(&p.peptide);
+            let seq_cnt = if p.glycosite_pos.starts_with('N') {
+                internal_n.max(1)
+            } else {
+                internal_n
+            };
             let entry = map.entry(p.peptide.clone()).or_insert_with(|| SiteEntry {
                 proteins: HashSet::new(),
-                sequon_count: count_n_sequons(&p.peptide),
+                sequon_count: seq_cnt,
                 occ_psms: 0,
                 unocc_psms: 0,
                 occ_int: 0.0,
@@ -2466,6 +2503,7 @@ impl Runner {
                 glycoforms: HashSet::new(),
                 has_deamidation: false,
             });
+            entry.sequon_count = entry.sequon_count.max(seq_cnt);
             for pr in p.proteins.split(';').filter(|s| !s.is_empty()) {
                 entry.proteins.insert(pr.to_string());
             }
