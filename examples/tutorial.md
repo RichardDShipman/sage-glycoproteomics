@@ -69,6 +69,7 @@ sage-glycoproteomics config.json sample.mzML --glycan --fragmentation sce_hcd -o
 
 ### Ion-Trap CID (`cid`)
 - Set `"fragment_tol": { "da": [-0.5, 0.5] }` and `"fragmentation_mode": "cid"` (and `"oxonium_triage": false` if low-$m/z$ cutoff excludes `m/z 204`).
+- **Best practice for resonant `CID` (`CIDpd2`):** Ion-trap `CID` primarily cleaves glycosidic bonds (`Y`-ion ladders) rather than peptide `b`/`y` backbones. Because a target peptide and its mass-matched `rev_` decoy share identical `Y`-ion masses, standalone `CID` cannot reliably separate target vs. decoy peptides at `1%` 2D FDR (`glycan_q_value <= 0.01` passes on `90.3%` of `HGI_A` candidates, while peptide `q_value` plateaus near `0.33`). Pair `CID` scans with their sibling **`HCD` or `EThcD`** precursor scan for peptide identification and use `CID` for glycan composition/topology confirmation.
 
 ### Bruker `timsTOF-PASEF` (`timstof_pasef`)
 ```bash
