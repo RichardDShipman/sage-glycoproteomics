@@ -49,7 +49,16 @@ pub struct Search {
     #[serde(skip_serializing)]
     pub annotate_matches: bool,
 
+    #[serde(default)]
+    pub contaminant_fasta: Option<String>,
+    #[serde(default)]
+    pub contaminant_tag: String,
+    #[serde(skip_serializing)]
+    pub write_matched_ions: bool,
+
     pub score_type: ScoreType,
+
+    pub glycan: Option<sage_core::glycan::GlycanSearchParameters>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +90,13 @@ pub struct Input {
     pub write_pin: Option<bool>,
     pub write_report: Option<bool>,
     pub score_type: Option<ScoreType>,
+    pub glycan: Option<GlycanOptions>,
+    #[serde(default)]
+    pub contaminant_fasta: Option<String>,
+    #[serde(default)]
+    pub contaminant_tag: Option<String>,
+    #[serde(default)]
+    pub write_matched_ions: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -195,6 +211,121 @@ impl From<QuantOptions> for QuantSettings {
     }
 }
 
+/// Optional intact glycopeptide search and diagnostic oxonium gating configuration.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct GlycanOptions {
+    /// Target glycan linkage modality: "n_linked", "o_linked", or "both"
+    pub mode: Option<sage_core::glycan::GlycanMode>,
+    /// Dissociation and fragmentation modality: "hcd", "cid", "etd", "ethcd", "timstof_pasef", or "auto"
+    pub fragmentation_mode: Option<sage_core::glycan::DissociationMode>,
+    /// Minimum relative oxonium ion intensity threshold (fraction of base peak, e.g. 0.02)
+    pub min_oxonium_intensity: Option<f64>,
+    /// Whether mandatory peptide core fragment ion evidence (Y0, Y1) is required
+    pub require_core_fragments: Option<bool>,
+    /// Minimum intact peptide core fragment score (Y0, Y1)
+    pub min_fragment_score: Option<f64>,
+    /// Minimum total spectral match hyperscore threshold
+    pub min_total_score: Option<f64>,
+    /// Enable diagnostic oxonium ion spectral triage
+    pub oxonium_triage: Option<bool>,
+    /// False discovery rate threshold for intact glycopeptides
+    pub fdr_threshold: Option<f64>,
+    /// Ion mobility tolerance for timsTOF 1/K0 de-chimerization [V*s/cm^2]
+    pub tolerance_1_k0: Option<f64>,
+    /// Target glycan composition library name or static TSV path
+    pub library: Option<String>,
+    /// Static glycan database TSV path (alias for custom library file, analogous to `database.fasta`)
+    #[serde(default, alias = "glycan_database")]
+    pub database: Option<String>,
+    /// Structured glycan library config (preset, path, sha256, include_entrapment)
+    #[serde(default)]
+    pub glycan_library: Option<sage_core::glycan::library::GlycanLibraryConfig>,
+    /// Enable Workstream E sialic-acid loss hypotheses (composition - k*NeuAc, k=1,2)
+    #[serde(default)]
+    pub allow_sialic_loss: Option<bool>,
+    /// Allow truncated N-glycan stubs (`Hex < 3` or `HexNAc < 2`) in NLinked mode
+    #[serde(default)]
+    pub allow_truncated_n_core: Option<bool>,
+    /// Enable Pass-2 open-delta search on unidentified oxonium-positive spectra
+    #[serde(default)]
+    pub open_delta_search: Option<bool>,
+    /// Open-delta search mass window [Da]
+    #[serde(default)]
+    pub open_delta_window_da: Option<f64>,
+    /// Allow Neu5Gc-containing compositions as biological targets (default: true)
+    #[serde(default)]
+    pub allow_neugc: Option<bool>,
+    /// Maximum glycans per peptide (default: 1; >=2 warns about increased search time)
+    #[serde(default)]
+    pub max_glycans: Option<u8>,
+}
+
+impl Default for GlycanOptions {
+    fn default() -> Self {
+        Self {
+            mode: Some(sage_core::glycan::GlycanMode::NLinked),
+            fragmentation_mode: Some(sage_core::glycan::DissociationMode::Hcd),
+            min_oxonium_intensity: Some(0.02),
+            require_core_fragments: Some(true),
+            min_fragment_score: Some(5.0),
+            min_total_score: Some(12.0),
+            oxonium_triage: Some(true),
+            fdr_threshold: Some(0.01),
+            tolerance_1_k0: Some(0.05),
+            library: Some("default".to_string()),
+            database: None,
+            glycan_library: None,
+            allow_sialic_loss: Some(false),
+            allow_truncated_n_core: Some(false),
+            open_delta_search: Some(false),
+            open_delta_window_da: Some(300.0),
+            allow_neugc: Some(true),
+            max_glycans: Some(1),
+        }
+    }
+}
+
+impl From<GlycanOptions> for sage_core::glycan::GlycanSearchParameters {
+    fn from(value: GlycanOptions) -> Self {
+        let default = Self::default();
+        let params = Self {
+            mode: value.mode.unwrap_or(default.mode),
+            fragmentation_mode: value.fragmentation_mode.unwrap_or(default.fragmentation_mode),
+            min_oxonium_intensity: value.min_oxonium_intensity.unwrap_or(default.min_oxonium_intensity),
+            require_core_fragments: value.require_core_fragments.unwrap_or(default.require_core_fragments),
+            min_fragment_score: value.min_fragment_score.unwrap_or(default.min_fragment_score),
+            min_total_score: value.min_total_score.unwrap_or(default.min_total_score),
+            oxonium_triage: value.oxonium_triage.unwrap_or(default.oxonium_triage),
+            fdr_threshold: value.fdr_threshold.unwrap_or(default.fdr_threshold),
+            tolerance_1_k0: value.tolerance_1_k0.unwrap_or(default.tolerance_1_k0),
+            precursor_tol_ppm: default.precursor_tol_ppm,
+            fragment_tol_ppm: default.fragment_tol_ppm,
+            fragment_tol_da: default.fragment_tol_da,
+            library: value.database.or(value.library).unwrap_or(default.library),
+            glycan_library: value.glycan_library.or(default.glycan_library),
+            allow_sialic_loss: value.allow_sialic_loss.unwrap_or(default.allow_sialic_loss),
+            allow_truncated_n_core: value.allow_truncated_n_core.unwrap_or(default.allow_truncated_n_core),
+            open_delta_search: value.open_delta_search.unwrap_or(default.open_delta_search),
+            open_delta_window_da: value.open_delta_window_da.unwrap_or(default.open_delta_window_da),
+            allow_neugc: value.allow_neugc.unwrap_or(default.allow_neugc),
+            max_glycans: value.max_glycans.unwrap_or(default.max_glycans).clamp(1, 3),
+        };
+        if params.max_glycans >= 2 {
+            log::warn!(
+                "glycan.max_glycans={} (>= 2) enables [EXPERIMENTAL] combinatorial multi-glycosite pairing and will significantly increase search time!",
+                params.max_glycans
+            );
+        }
+        if params.min_oxonium_intensity > 0.10 {
+            log::warn!("glycan.min_oxonium_intensity is higher than recommended (0.01-0.05)");
+        }
+        if params.min_total_score < 5.0 {
+            log::warn!("glycan.min_total_score is unusually low, risk of higher FDR");
+        }
+        params
+    }
+}
+
 impl Input {
     pub fn from_arguments(matches: ArgMatches) -> anyhow::Result<Self> {
         let path = matches
@@ -224,6 +355,48 @@ impl Input {
 
         if let Some(annotate_matches) = matches.get_one::<bool>("annotate-matches").copied() {
             input.annotate_matches = Some(annotate_matches);
+        }
+
+        if let Some(true) = matches.get_one::<bool>("glycan").copied() {
+            if input.glycan.is_none() {
+                input.glycan = Some(GlycanOptions::default());
+            }
+        }
+
+        if let Some(frag_mode_str) = matches.get_one::<String>("fragmentation") {
+            let parsed_mode = sage_core::glycan::DissociationMode::from_str_mode(frag_mode_str)
+                .with_context(|| {
+                    format!(
+                        "Invalid `--fragmentation` mode `{}`. Valid modes: hcd, sce_hcd, cid, etd, ai_etd, ethcd, timstof_pasef, auto",
+                        frag_mode_str
+                    )
+                })?;
+            let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
+            gly.fragmentation_mode = Some(parsed_mode);
+        }
+
+        if let Some(tol_k0) = matches.get_one::<f64>("tolerance-1-k0").copied() {
+            let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
+            gly.tolerance_1_k0 = Some(tol_k0);
+        }
+
+        if let Some(db_path) = matches.get_one::<String>("glycan-db") {
+            let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
+            gly.database = Some(db_path.clone());
+            gly.library = Some(db_path.clone());
+        }
+
+        if let Some(crap_path) = matches.get_one::<String>("contaminant-fasta") {
+            input.contaminant_fasta = Some(crap_path.clone());
+        }
+
+        if let Some(true) = matches.get_one::<bool>("write-matched-ions").copied() {
+            input.write_matched_ions = Some(true);
+        }
+
+        if let Some(max_g) = matches.get_one::<u8>("max-glycans").copied() {
+            let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
+            gly.max_glycans = Some(max_g);
         }
 
         // avoid to later panic if these parameters are not set (but doesn't check if files exist)
@@ -384,7 +557,30 @@ impl Input {
             write_report: self.write_report.unwrap_or(false),
             protein_grouping: self.protein_grouping.unwrap_or(true),
             protein_grouping_peptide_fdr: self.protein_grouping_peptide_fdr.unwrap_or(0.01),
+            contaminant_fasta: self.contaminant_fasta,
+            contaminant_tag: self.contaminant_tag.unwrap_or_else(|| "cRAP_".to_string()),
+            write_matched_ions: self.write_matched_ions.unwrap_or(true),
             score_type,
+            glycan: self.glycan.map(|g| {
+                let mut gp: sage_core::glycan::GlycanSearchParameters = g.into();
+                if let sage_core::mass::Tolerance::Ppm(lo, hi) = self.precursor_tol {
+                    gp.precursor_tol_ppm = (lo.abs().max(hi.abs())) as f64;
+                }
+                match self.fragment_tol {
+                    sage_core::mass::Tolerance::Ppm(lo, hi) => {
+                        gp.fragment_tol_ppm = (lo.abs().max(hi.abs())) as f64;
+                        gp.fragment_tol_da = None;
+                    }
+                    sage_core::mass::Tolerance::Da(lo, hi) => {
+                        gp.fragment_tol_da = Some((lo.abs().max(hi.abs())) as f64);
+                    }
+                    sage_core::mass::Tolerance::Pct(lo, hi) => {
+                        gp.fragment_tol_ppm = ((lo.abs().max(hi.abs())) as f64) * 1e4;
+                        gp.fragment_tol_da = None;
+                    }
+                }
+                gp
+            }),
         })
     }
 }
@@ -392,7 +588,12 @@ impl Input {
 #[cfg(test)]
 mod test {
 
-    use sage_core::{database::EnzymeBuilder, enzyme::EnzymeParameters};
+    use super::*;
+    use sage_core::{
+        database::EnzymeBuilder,
+        enzyme::EnzymeParameters,
+        glycan::{GlycanMode, GlycanSearchParameters},
+    };
 
     #[test]
     fn deserialize_enzyme_builder() -> Result<(), serde_json::Error> {
@@ -419,6 +620,44 @@ mod test {
             assert_eq!(b.enzyme.map(|e| e.skip_suffix), Some(expected));
         }
         assert_eq!(c.enzyme.map(|e| e.skip_suffix), Some([false; 26]));
+
+        Ok(())
+    }
+
+    #[test]
+    fn deserialize_glycan_options() -> Result<(), serde_json::Error> {
+        let json_val = serde_json::json!({
+            "mode": "o_linked",
+            "min_oxonium_intensity": 0.05,
+            "require_core_fragments": true,
+            "min_fragment_score": 6.5,
+            "min_total_score": 15.0,
+            "oxonium_triage": true,
+            "fdr_threshold": 0.005,
+            "library": "mucin_core_custom"
+        });
+
+        let opt: GlycanOptions = serde_json::from_value(json_val)?;
+        assert_eq!(opt.mode, Some(GlycanMode::OLinked));
+        assert_eq!(opt.min_oxonium_intensity, Some(0.05));
+        assert_eq!(opt.require_core_fragments, Some(true));
+        assert_eq!(opt.min_fragment_score, Some(6.5));
+        assert_eq!(opt.min_total_score, Some(15.0));
+
+        let params: GlycanSearchParameters = opt.into();
+        assert_eq!(params.mode, GlycanMode::OLinked);
+        assert_eq!(params.min_oxonium_intensity, 0.05);
+        assert_eq!(params.min_total_score, 15.0);
+        assert_eq!(params.library, "mucin_core_custom");
+
+        // Verify default conversion
+        let default_opt = GlycanOptions::default();
+        let default_params: GlycanSearchParameters = default_opt.into();
+        assert_eq!(default_params.mode, GlycanMode::NLinked);
+        assert_eq!(default_params.fragmentation_mode, sage_core::glycan::DissociationMode::Hcd);
+        assert_eq!(default_params.tolerance_1_k0, 0.05);
+        assert_eq!(default_params.min_oxonium_intensity, 0.02);
+        assert_eq!(default_params.min_total_score, 12.0);
 
         Ok(())
     }

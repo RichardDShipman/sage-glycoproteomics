@@ -84,6 +84,50 @@ fn main() -> anyhow::Result<()> {
                 .help("Write `.html` report file"),
         )
         .arg(
+            Arg::new("glycan")
+                .long("glycan")
+                .action(clap::ArgAction::SetTrue)
+                .help("Enable intact glycopeptide search and diagnostic oxonium triage (Arbor Glyco-Sage)"),
+        )
+        .arg(
+            Arg::new("fragmentation")
+                .long("fragmentation")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                .help("Dissociation mode for glycopeptide scoring: hcd, sce_hcd, cid, etd, ai_etd, ethcd, timstof_pasef, or auto"),
+        )
+        .arg(
+            Arg::new("tolerance-1-k0")
+                .long("tolerance-1-k0")
+                .value_parser(value_parser!(f64))
+                .help("Ion mobility 1/K0 tolerance window [V*s/cm^2] for timsTOF-PASEF 4D de-chimerization (default: 0.05)"),
+        )
+        .arg(
+            Arg::new("glycan-db")
+                .long("glycan-db")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                .value_hint(ValueHint::FilePath)
+                .help("Path to a custom static glycan database TSV file (overrides built-in N+O glycan database)"),
+        )
+        .arg(
+            Arg::new("contaminant-fasta")
+                .long("contaminant-fasta")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                .value_hint(ValueHint::FilePath)
+                .help("Path to a contaminant FASTA database (e.g., cRAP.fasta) merged prior to decoy generation"),
+        )
+        .arg(
+            Arg::new("write-matched-ions")
+                .long("write-matched-ions")
+                .action(clap::ArgAction::SetTrue)
+                .help("Write per-ion matched fragment series table (`results.sage_glycoproteomics.matched_ions.tsv`)"),
+        )
+        .arg(
+            Arg::new("max-glycans")
+                .long("max-glycans")
+                .value_parser(value_parser!(u8).range(1..=3))
+                .help("Maximum glycans per peptide (default: 1; >=2 enables [EXPERIMENTAL] multi-glycosite pairing and increases search time)"),
+        )
+        .arg(
             Arg::new("disable-telemetry")
                 .long("disable-telemetry-i-dont-want-to-improve-sage")
                 .action(clap::ArgAction::SetFalse)

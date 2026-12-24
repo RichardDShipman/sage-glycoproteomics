@@ -8,5 +8,6 @@ RUN apt-get update && \
 WORKDIR /app
 
 COPY target/x86_64-unknown-linux-gnu/release/sage /app/sage
+COPY target/x86_64-unknown-linux-gnu/release/sage-glycoproteomics /app/sage-glycoproteomics
 
 ENV PATH="/app:$PATH"
