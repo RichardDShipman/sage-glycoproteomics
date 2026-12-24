@@ -115,7 +115,13 @@ Hex(5)HexNAc(4)NeuAc(1)NeuGc(1)	G15517QG	composition	N	entrapment	human_serum	No
 
 ---
 
-## 5. Multi-File Sequential Execution
+## 5. Site Macro-Occupancy (`site_occupancy_summary.csv`, On by Default)
+
+When running `--glycan`, **Sage-Glycoproteomics** automatically routes oxonium-negative and unmatched spectra through base **Sage** under an independent `1%` spectrum FDR (`results.sage.tsv`), keeping the intact glycopeptide 2D-FDR pool (`results.sage_glycoproteomics.tsv`) completely untouched. It then writes **`site_occupancy_summary.csv`** reporting per-sequon `occupied_psms`, `unoccupied_psms`, `occupied_intensity`, `unoccupied_intensity`, `macro_occupancy_psm`, `macro_occupancy_intensity`, `unique_glycoforms`, and `has_deamidation`. Pass `--no-include-unoccupied` (or `"include_unoccupied": false`) to skip the unoccupied pass on ultra-low-memory hosts.
+
+---
+
+## 6. Multi-File Sequential Execution
 
 For memory-constrained workstations (e.g., 16–24 GB RAM), run files sequentially with bounded threads:
 ```bash

@@ -159,3 +159,9 @@ If you use Sage-Glycoproteomics, please cite both this repository (see [`CITATIO
 ## License
 
 MIT License — see [`LICENSE`](LICENSE). Preserves upstream Sage copyright (`Copyright (c) 2022 Michael Lazear`) alongside Sage-Glycoproteomics extensions (`Copyright (c) 2026 Richard David Shipman III`).
+
+---
+
+## Project History
+
+This project was previously developed under the working name `sage-glyco`. It was renamed to **Sage-Glycoproteomics** to avoid confusion with unrelated commercial products and to maintain clear attribution to the upstream open-source [`lazear/sage`](https://github.com/lazear/sage) engine. Development continues solely under **Sage-Glycoproteomics**.

@@ -258,6 +258,9 @@ pub struct GlycanOptions {
     /// Maximum glycans per peptide (default: 1; >=2 warns about increased search time)
     #[serde(default)]
     pub max_glycans: Option<u8>,
+    /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: true)
+    #[serde(default)]
+    pub include_unoccupied: Option<bool>,
 }
 
 impl Default for GlycanOptions {
@@ -281,6 +284,7 @@ impl Default for GlycanOptions {
             open_delta_window_da: Some(300.0),
             allow_neugc: Some(true),
             max_glycans: Some(1),
+            include_unoccupied: Some(true),
         }
     }
 }
@@ -309,6 +313,7 @@ impl From<GlycanOptions> for sage_core::glycan::GlycanSearchParameters {
             open_delta_window_da: value.open_delta_window_da.unwrap_or(default.open_delta_window_da),
             allow_neugc: value.allow_neugc.unwrap_or(default.allow_neugc),
             max_glycans: value.max_glycans.unwrap_or(default.max_glycans).clamp(1, 3),
+            include_unoccupied: value.include_unoccupied.unwrap_or(default.include_unoccupied),
         };
         if params.max_glycans >= 2 {
             log::warn!(
@@ -397,6 +402,11 @@ impl Input {
         if let Some(max_g) = matches.get_one::<u8>("max-glycans").copied() {
             let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
             gly.max_glycans = Some(max_g);
+        }
+
+        if let Some(true) = matches.get_one::<bool>("no-include-unoccupied").copied() {
+            let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
+            gly.include_unoccupied = Some(false);
         }
 
         // avoid to later panic if these parameters are not set (but doesn't check if files exist)

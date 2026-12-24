@@ -102,6 +102,9 @@ pub struct GlycanSearchParameters {
     /// Maximum glycans per peptide (default: 1; >=2 enables multi-glycosite pairing and warns)
     #[serde(default = "default_max_glycans")]
     pub max_glycans: u8,
+    /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: true)
+    #[serde(default = "default_true")]
+    pub include_unoccupied: bool,
 }
 
 fn default_true() -> bool {
@@ -151,6 +154,7 @@ impl Default for GlycanSearchParameters {
             open_delta_window_da: 300.0,
             allow_neugc: true,
             max_glycans: 1,
+            include_unoccupied: true,
         }
     }
 }

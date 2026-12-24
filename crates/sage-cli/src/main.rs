@@ -128,6 +128,12 @@ fn main() -> anyhow::Result<()> {
                 .help("Maximum glycans per peptide (default: 1; >=2 enables [EXPERIMENTAL] multi-glycosite pairing and increases search time)"),
         )
         .arg(
+            Arg::new("no-include-unoccupied")
+                .long("no-include-unoccupied")
+                .action(clap::ArgAction::SetTrue)
+                .help("Skip base Sage unoccupied-peptide search and site_occupancy_summary.csv (enabled by default in --glycan mode)"),
+        )
+        .arg(
             Arg::new("disable-telemetry")
                 .long("disable-telemetry-i-dont-want-to-improve-sage")
                 .action(clap::ArgAction::SetFalse)

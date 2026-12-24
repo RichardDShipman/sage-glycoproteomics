@@ -125,7 +125,7 @@ impl Runner {
             info!("merged {} contaminant sequences from `{}` (tag `{}`)", crap_count, crap_path, tag);
         }
 
-        let database = if parameters.glycan.is_some() {
+        let database = if parameters.glycan.as_ref().map(|g| !g.include_unoccupied).unwrap_or(false) {
             let peptides = parameters.database.digest(&fasta);
             IndexedDatabase {
                 peptides,
@@ -1933,6 +1933,29 @@ impl Runner {
         let mut all_psms: Vec<sage_core::glycan::GlycanPSMRecord> = Vec::new();
         let mut all_open_psms: Vec<sage_core::glycan::GlycanPSMRecord> = Vec::new();
         let mut candidate_ions: HashMap<(String, String), Vec<sage_core::glycan::MatchedIonRow>> = HashMap::new();
+        let mut unoccupied_features: Vec<Feature> = Vec::new();
+
+        let unoccupied_scorer = if glycan_params.include_unoccupied && !self.database.fragments.is_empty() {
+            Some(Scorer {
+                db: &self.database,
+                precursor_tol: self.parameters.precursor_tol,
+                fragment_tol: self.parameters.fragment_tol,
+                min_matched_peaks: self.parameters.min_matched_peaks,
+                min_isotope_err: self.parameters.isotope_errors.0,
+                max_isotope_err: self.parameters.isotope_errors.1,
+                min_precursor_charge: self.parameters.precursor_charge.0,
+                max_precursor_charge: self.parameters.precursor_charge.1,
+                override_precursor_charge: self.parameters.override_precursor_charge,
+                max_fragment_charge: self.parameters.max_fragment_charge,
+                chimera: false,
+                report_psms: 1,
+                wide_window: self.parameters.wide_window,
+                annotate_matches: false,
+                score_type: self.parameters.score_type,
+            })
+        } else {
+            None
+        };
 
         let batch_size = parallel.max(1);
         for (chunk_idx, chunk) in self.parameters.mzml_paths.chunks(batch_size).enumerate() {
@@ -1948,6 +1971,7 @@ impl Runner {
                 Option<sage_core::glycan::GlycanPSMRecord>,
                 Option<sage_core::glycan::GlycanPSMRecord>,
                 Vec<sage_core::glycan::MatchedIonRow>,
+                Vec<Feature>,
             )> = msn_spectra
                 .par_iter()
                 .map(|spec| {
@@ -2014,11 +2038,23 @@ impl Runner {
                     } else {
                         None
                     };
-                    (is_ox, psm_opt, open_opt, ions)
+                    let unocc_feats = if let Some(ref scorer) = unoccupied_scorer {
+                        if !is_ox || psm_opt.is_none() {
+                            scorer.score(spec)
+                        } else {
+                            Vec::new()
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    (is_ox, psm_opt, open_opt, ions, unocc_feats)
                 })
                 .collect();
 
-            for (is_ox, psm_opt, open_opt, ions) in chunk_results {
+            for (is_ox, psm_opt, open_opt, ions, unocc_feats) in chunk_results {
+                if !unocc_feats.is_empty() {
+                    unoccupied_features.extend(unocc_feats);
+                }
                 if is_ox {
                     oxonium_positive_scans += 1;
                 }
@@ -2123,9 +2159,32 @@ impl Runner {
         let comp_csv_path = self.write_glycan_composition_summary(&target_psms)?;
         self.parameters.output_paths.push(comp_csv_path);
 
-        // Also write standard results.sage.tsv header so any pipeline checking standard files succeeds
-        let sage_tsv_path = self.write_features(&[], &filenames)?;
+        // Independent base-Sage 1% FDR search on oxonium-negative / unmatched spectra
+        let unoccupied_1pct: Vec<Feature> = if glycan_params.include_unoccupied && !unoccupied_features.is_empty() {
+            let unocc_start = Instant::now();
+            let q_spec = self.spectrum_fdr(&mut unoccupied_features);
+            let passing: Vec<Feature> = unoccupied_features
+                .into_iter()
+                .filter(|f| f.label > 0 && f.spectrum_q <= fdr_gate as f32)
+                .collect();
+            info!(
+                "unoccupied base Sage search: {} target PSMs at 1% spectrum FDR ({} total passing, {} ms)",
+                passing.len(),
+                q_spec,
+                unocc_start.elapsed().as_millis()
+            );
+            passing
+        } else {
+            Vec::new()
+        };
+
+        let sage_tsv_path = self.write_features(&unoccupied_1pct, &filenames)?;
         self.parameters.output_paths.push(sage_tsv_path);
+
+        if glycan_params.include_unoccupied {
+            let occ_csv_path = self.write_site_occupancy_summary(&target_psms, &unoccupied_1pct, glycan_params.mode)?;
+            self.parameters.output_paths.push(occ_csv_path);
+        }
 
         let glycan_target_count = glyco_engine
             .glycans
@@ -2358,6 +2417,140 @@ impl Runner {
                     ])?;
                 }
             }
+        }
+        wtr.flush()?;
+        let bytes = wtr.into_inner()?;
+        sage_cloudpath::write_bytes_sync(&path, bytes)?;
+        Ok(path)
+    }
+
+    fn write_site_occupancy_summary(
+        &self,
+        occupied_psms: &[sage_core::glycan::GlycanPSMRecord],
+        unoccupied_features: &[Feature],
+        mode: sage_core::glycan::GlycanMode,
+    ) -> anyhow::Result<Url> {
+        let path = self.make_path("site_occupancy_summary.csv");
+
+        struct SiteEntry {
+            proteins: HashSet<String>,
+            sequon_count: usize,
+            occ_psms: usize,
+            unocc_psms: usize,
+            occ_int: f64,
+            unocc_int: f64,
+            glycoforms: HashSet<String>,
+            has_deamidation: bool,
+        }
+
+        let mut map: HashMap<String, SiteEntry> = HashMap::new();
+
+        let count_n_sequons = |seq: &str| -> usize {
+            let b = seq.as_bytes();
+            if b.len() < 3 {
+                return 0;
+            }
+            (0..b.len() - 2)
+                .filter(|&i| b[i] == b'N' && b[i + 1] != b'P' && matches!(b[i + 2], b'S' | b'T' | b'C'))
+                .count()
+        };
+
+        for p in occupied_psms {
+            let entry = map.entry(p.peptide.clone()).or_insert_with(|| SiteEntry {
+                proteins: HashSet::new(),
+                sequon_count: count_n_sequons(&p.peptide),
+                occ_psms: 0,
+                unocc_psms: 0,
+                occ_int: 0.0,
+                unocc_int: 0.0,
+                glycoforms: HashSet::new(),
+                has_deamidation: false,
+            });
+            for pr in p.proteins.split(';').filter(|s| !s.is_empty()) {
+                entry.proteins.insert(pr.to_string());
+            }
+            entry.occ_psms += 1;
+            entry.occ_int += p.ms1_intensity.max(0.0);
+            entry.glycoforms.insert(p.glycan_composition.clone());
+        }
+
+        for f in unoccupied_features {
+            let pep = &self.database[f.peptide_idx];
+            let seq = String::from_utf8_lossy(&pep.sequence).into_owned();
+            let n_seq_count = count_n_sequons(&seq);
+            let is_sequon = match mode {
+                sage_core::glycan::GlycanMode::NLinked => n_seq_count > 0,
+                sage_core::glycan::GlycanMode::OLinked => seq.contains('S') || seq.contains('T'),
+                sage_core::glycan::GlycanMode::Both => n_seq_count > 0 || seq.contains('S') || seq.contains('T'),
+            };
+            if !is_sequon {
+                continue;
+            }
+            let has_deam = pep
+                .modifications
+                .iter()
+                .any(|&m| (self.database.modifications.mass(m) - 0.984016).abs() < 0.02);
+            let entry = map.entry(seq).or_insert_with(|| SiteEntry {
+                proteins: HashSet::new(),
+                sequon_count: n_seq_count,
+                occ_psms: 0,
+                unocc_psms: 0,
+                occ_int: 0.0,
+                unocc_int: 0.0,
+                glycoforms: HashSet::new(),
+                has_deamidation: false,
+            });
+            for pr in &pep.proteins {
+                entry.proteins.insert(pr.to_string());
+            }
+            entry.unocc_psms += 1;
+            entry.unocc_int += f.ms2_intensity.max(0.0) as f64;
+            if has_deam {
+                entry.has_deamidation = true;
+            }
+        }
+
+        let mut rows: Vec<(String, SiteEntry)> = map.into_iter().collect();
+        rows.sort_by(|a, b| {
+            (b.1.occ_psms + b.1.unocc_psms)
+                .cmp(&(a.1.occ_psms + a.1.unocc_psms))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+
+        let mut wtr = csv::WriterBuilder::new().from_writer(vec![]);
+        wtr.write_record(&[
+            "peptide",
+            "proteins",
+            "n_sequon_count",
+            "occupied_psms",
+            "unoccupied_psms",
+            "occupied_intensity",
+            "unoccupied_intensity",
+            "macro_occupancy_psm",
+            "macro_occupancy_intensity",
+            "unique_glycoforms",
+            "has_deamidation",
+        ])?;
+        for (pep, e) in rows {
+            let mut prots: Vec<&str> = e.proteins.iter().map(|s| s.as_str()).collect();
+            prots.sort_unstable();
+            let tot_psm = (e.occ_psms + e.unocc_psms) as f64;
+            let occ_psm_ratio = if tot_psm > 0.0 { e.occ_psms as f64 / tot_psm } else { 0.0 };
+            let tot_int = e.occ_int + e.unocc_int;
+            let occ_int_ratio = if tot_int > 0.0 { e.occ_int / tot_int } else { 0.0 };
+            wtr.write_record(&[
+                pep,
+                prots.join(";"),
+                e.sequon_count.to_string(),
+                e.occ_psms.to_string(),
+                e.unocc_psms.to_string(),
+                format!("{:.1}", e.occ_int),
+                format!("{:.1}", e.unocc_int),
+                format!("{:.4}", occ_psm_ratio),
+                format!("{:.4}", occ_int_ratio),
+                e.glycoforms.len().to_string(),
+                e.has_deamidation.to_string(),
+            ])?;
         }
         wtr.flush()?;
         let bytes = wtr.into_inner()?;
