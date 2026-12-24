@@ -258,7 +258,7 @@ pub struct GlycanOptions {
     /// Maximum glycans per peptide (default: 1; >=2 warns about increased search time)
     #[serde(default)]
     pub max_glycans: Option<u8>,
-    /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: true)
+    /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: false)
     #[serde(default)]
     pub include_unoccupied: Option<bool>,
 }
@@ -284,7 +284,7 @@ impl Default for GlycanOptions {
             open_delta_window_da: Some(300.0),
             allow_neugc: Some(true),
             max_glycans: Some(1),
-            include_unoccupied: Some(true),
+            include_unoccupied: Some(false),
         }
     }
 }

@@ -115,9 +115,9 @@ Hex(5)HexNAc(4)NeuAc(1)NeuGc(1)	G15517QG	composition	N	entrapment	human_serum	No
 
 ---
 
-## 5. Site Macro-Occupancy (`site_occupancy_summary.csv`, On by Default)
+## 5. Site Macro-Occupancy (`site_occupancy_summary.csv`, Opt-In)
 
-When running `--glycan`, **Sage-Glycoproteomics** automatically routes oxonium-negative and unmatched spectra through base **Sage** under an independent `1%` spectrum FDR (`results.sage.tsv`), keeping the intact glycopeptide 2D-FDR pool (`results.sage_glycoproteomics.tsv`) completely untouched. It then writes **`site_occupancy_summary.csv`** reporting per-sequon `occupied_psms`, `unoccupied_psms`, `occupied_intensity`, `unoccupied_intensity`, `macro_occupancy_psm`, `macro_occupancy_intensity`, `unique_glycoforms`, and `has_deamidation`. Pass `--no-include-unoccupied` (or `"include_unoccupied": false`) to skip the unoccupied pass on ultra-low-memory hosts.
+Set `"include_unoccupied": true` inside `"glycan"` when running `--glycan` to route oxonium-negative and unmatched spectra through base **Sage** under an independent `1%` spectrum FDR (`results.sage.tsv`), keeping the intact glycopeptide 2D-FDR pool (`results.sage_glycoproteomics.tsv`) untouched. It then writes **`site_occupancy_summary.csv`** reporting per-sequon `occupied_psms`, `unoccupied_psms`, `occupied_intensity`, `unoccupied_intensity`, `macro_occupancy_psm`, `macro_occupancy_intensity`, `unique_glycoforms`, and `has_deamidation`. Unoccupied base-Sage search is **off by default** in `v0.1.11+` to keep peak RSS low.
 
 ---
 

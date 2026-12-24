@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Author:** Richard David Shipman III ([ORCID: 0000-0003-4731-5563](https://orcid.org/0000-0003-4731-5563))  
-**AI-Assisted Engineering:** Google Antigravity (`Gemini 4 Hydrogen (Medium)`)  
+**AI-Assisted Engineering:** Google Antigravity (`Gemini 4 Hydrogen (Medium)`, `Gemini Helium (Medium)`)  
 **Upstream Engine:** [Sage](https://github.com/lazear/sage) (`v0.15.0-beta.2` base `4a051b2`, Lazear, *J. Proteome Res.* 2023, DOI `10.1021/acs.jproteome.3c00486`)
 
 > **Attribution & Non-Affiliation:** **Sage-Glycoproteomics** is an independent, open-source (MIT-licensed) glycoproteomics fork of Michael Lazear's [lazear/sage](https://github.com/lazear/sage) search engine. It is **not affiliated with, endorsed by, or derived from Chaparral Labs or Nextra** (nor their commercial SageGlyco product).
@@ -128,7 +128,7 @@ Hex(5)HexNAc(4)NeuAc(2)	G09427KT	composition	N	target	human_serum	Homo sapiens	G
 
 ## AI Usage Disclosure
 
-Portions of the Rust glycoproteomics module (`crates/sage/src/glycan.rs` and `crates/sage/src/glycan/`), CLI wiring, documentation, and benchmark scripts were developed with AI-assisted software engineering using **Google Antigravity**. All architecture decisions, parameter choices, unit/integration test validation (`168/168` tests), and benchmark evaluations were reviewed, edited, and verified by the human author (**Richard David Shipman III**).
+Portions of the Rust glycoproteomics module (`crates/sage/src/glycan.rs` and `crates/sage/src/glycan/`), CLI wiring, documentation, and benchmark scripts were developed with AI-assisted software engineering using **Google Antigravity** (`Gemini 4 Hydrogen (Medium)`, `Gemini Helium (Medium)`). All architecture decisions, parameter choices, unit/integration test validation, and benchmark evaluations were reviewed, edited, and verified by the human author (**Richard David Shipman III**).
 
 ---
 

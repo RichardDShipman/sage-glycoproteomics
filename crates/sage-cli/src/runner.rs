@@ -2713,7 +2713,7 @@ impl Runner {
         let meta = serde_json::json!({
             "engine": format!("Sage-Glycoproteomics v{} (Native Rust Binary)", env!("CARGO_PKG_VERSION")),
             "author": "Richard David Shipman III",
-            "ai_agent": "Google Antigravity (Gemini 4 Hydrogen Medium)",
+            "ai_agent": "Google Antigravity (Gemini 4 Hydrogen Medium, Gemini Helium Medium)",
             "raw_files": filenames,
             "fasta_path": self.parameters.database.fasta,
             "fragmentation_mode": format!("{:?}", glycan_params.fragmentation_mode).to_lowercase(),

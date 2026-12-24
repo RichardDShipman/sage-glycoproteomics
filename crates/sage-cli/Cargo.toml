@@ -1,6 +1,6 @@
 [package]
 name = "sage-cli"
-version = "0.1.10"
+version = "0.1.11"
 authors = [
     "Richard David Shipman III",
     "Michael Lazear <michaellazear92@gmail.com>"

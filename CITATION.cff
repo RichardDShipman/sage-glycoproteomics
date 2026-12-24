@@ -1,9 +1,9 @@
 cff-version: 1.2.0
 message: "If you use Sage-Glycoproteomics in academic research, please cite this software and the foundational Sage publication."
 title: "Sage-Glycoproteomics: Indexed Intact Glycoproteomics Search Across HCD, CID, EThcD, and 4D timsTOF-PASEF Dissociation Regimes"
-abstract: "Sage-Glycoproteomics extends the open-source proteomics search engine Sage (lazear/sage) for intact N- and O-linked glycopeptide identification across HCD, stepped-HCD, resonant CID, ETD, AI-ETD, EThcD, and 4D timsTOF-PASEF dissociation regimes. Developed using Google Antigravity with Gemini 4 Hydrogen (Medium)."
+abstract: "Sage-Glycoproteomics extends the open-source proteomics search engine Sage (lazear/sage) for intact N- and O-linked glycopeptide identification across HCD, stepped-HCD, resonant CID, ETD, AI-ETD, EThcD, and 4D timsTOF-PASEF dissociation regimes. Developed using Google Antigravity with Gemini 4 Hydrogen (Medium) and Gemini Helium (Medium)."
 type: software
-version: "0.1.0"
+version: "0.1.11"
 date-released: "2026-12-16"
 license: "MIT"
 repository-code: "https://github.com/RichardDShipman/sage-glycoproteomics"

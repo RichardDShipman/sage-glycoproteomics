@@ -1,7 +1,7 @@
 //! Intact Glycopeptide Search, Oxonium Ion Triage, and Multi-Dissociation Module
 //! 
 //! Principal Author: Richard David Shipman III
-//! AI Coding Agent: Google Antigravity (Gemini 4 Hydrogen Medium)
+//! AI Coding Agent: Google Antigravity (Gemini 4 Hydrogen Medium, Gemini Helium Medium)
 //! Branch: glyco
 //! License: MIT
 
@@ -102,8 +102,8 @@ pub struct GlycanSearchParameters {
     /// Maximum glycans per peptide (default: 1; >=2 enables multi-glycosite pairing and warns)
     #[serde(default = "default_max_glycans")]
     pub max_glycans: u8,
-    /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: true)
-    #[serde(default = "default_true")]
+    /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: false)
+    #[serde(default)]
     pub include_unoccupied: bool,
 }
 
@@ -154,7 +154,7 @@ impl Default for GlycanSearchParameters {
             open_delta_window_da: 300.0,
             allow_neugc: true,
             max_glycans: 1,
-            include_unoccupied: true,
+            include_unoccupied: false,
         }
     }
 }
@@ -1616,7 +1616,7 @@ impl RustGlycoSearchEngine {
         let frag_tol = frag_tol_da_opt.unwrap_or_else(|| (1000.0 * frag_ppm * 1e-6).max(0.005));
         let backbone_frag_ppm = if let Some(da) = frag_tol_da_opt {
             if active_mode == DissociationMode::Cid {
-                (da.min(0.25) / 1000.0 * 1e6).max(frag_ppm)
+                (da / 1000.0 * 1e6).max(frag_ppm)
             } else {
                 (da.min(0.25) / 800.0 * 1e6).max(frag_ppm)
             }
@@ -1690,6 +1690,12 @@ impl RustGlycoSearchEngine {
             peaks = filtered;
         }
         let ox_diag_mode = active_mode != DissociationMode::Cid && active_mode != DissociationMode::Etd;
+        let (ox_iso_ratio_spec, ox_iso_lbl_spec) = Self::compute_oxonium_isomer_ratio(&peaks, frag_ppm);
+        // In standalone o_linked mode on oxonium-diagnostic spectra, skip strongly GlcNAc-dominant
+        // (N-linked) spectra so unclaimed N-glycopeptides do not flood the S/T target/decoy pool.
+        if self.params.mode == GlycanMode::OLinked && ox_diag_mode && ox_iso_ratio_spec >= 3.0 {
+            return (false, None);
+        }
 
         // Candidate charges: if precursor charge is annotated and >= 2, use it; otherwise test z=2,3,4
         let candidate_charges: &[u8] = match precursor.charge {
@@ -1998,6 +2004,13 @@ impl RustGlycoSearchEngine {
                                 oxonium_comp_adj += 12.0;
                             }
                         }
+                        if self.params.mode == GlycanMode::OLinked && ox_diag_mode && ox_iso_ratio_spec > 0.0 {
+                            if ox_iso_ratio_spec <= 1.0 {
+                                oxonium_comp_adj += 20.0;
+                            } else if ox_iso_ratio_spec <= 1.5 {
+                                oxonium_comp_adj += 10.0;
+                            }
+                        }
                         let cz_glyco_credit = if matches!(
                             active_mode,
                             DissociationMode::Etd | DissociationMode::Ethcd | DissociationMode::AiEtd
@@ -2071,7 +2084,7 @@ impl RustGlycoSearchEngine {
                         let mode_backbone_scale = if active_mode == DissociationMode::Ethcd {
                             0.85
                         } else if active_mode == DissociationMode::Cid {
-                            0.15
+                            0.75
                         } else {
                             1.0
                         };
@@ -2135,8 +2148,14 @@ impl RustGlycoSearchEngine {
                         } else {
                             (false, 0.0, 0.0)
                         };
-                        let ppm_pen_w = if is_timstof || active_mode == DissociationMode::Cid { 0.15 } else { 4.0 };
-                        let mut total_score = frag_score
+                        let ppm_pen_w = if is_timstof {
+                            0.15
+                        } else if active_mode == DissociationMode::Cid {
+                            if prec_ppm <= 15.0 { 2.5 } else { 0.5 }
+                        } else {
+                            4.0
+                        };
+                        let total_score = frag_score
                             + (ox_count as f64) * 2.5
                             + oxonium_comp_adj
                             + gaussian_mass_bonus
@@ -2145,9 +2164,6 @@ impl RustGlycoSearchEngine {
                             - ppm_err.abs() * ppm_pen_w
                             - iso_penalty
                             - sialic_loss_penalty;
-                        if active_mode == DissociationMode::Cid && matched_y < 2 {
-                            total_score *= 0.60;
-                        }
 
                         if total_score < self.params.min_total_score {
                             continue;
@@ -2188,7 +2204,7 @@ impl RustGlycoSearchEngine {
                                 );
 
                             let (oxonium_isomer_ratio, hexnac_isomer_lbl) =
-                                Self::compute_oxonium_isomer_ratio(&peaks, frag_ppm);
+                                (ox_iso_ratio_spec, ox_iso_lbl_spec);
 
                             // FR-GS-23: Per-scan non-isobaric mass-shifted decoy glycan Y-ladder score
                             let mut decoy_glycan_score = (ox_count as f64) * 2.5;

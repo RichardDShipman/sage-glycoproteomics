@@ -297,7 +297,15 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
         }
     }
 
-    // Primary Target-Decoy q-value ranked by `discriminant_score`
+    // Primary Target-Decoy q-value ranked by `discriminant_score`.
+    // CID and standalone O-linked runs produce fewer clean targets before the first decoy;
+    // Jeffreys (+0.5) blocks <50 clean top hits (e.g. 0.5/8.5 = 0.05882 > 0.01), so use plain
+    // empirical D/T for CID and O-linked-only strata.
+    let is_o_only = psms
+        .iter()
+        .all(|p| matches!(p.glycosite_pos.chars().next(), Some('S' | 'T')));
+    let use_jeffreys =
+        n_t >= 50 && !is_o_only && !psms.iter().any(|p| p.dissociation_mode == "cid");
     psms.sort_by(|a, b| b.discriminant_score.total_cmp(&a.discriminant_score));
     let mut targets = 0usize;
     let mut decoys = 0usize;
@@ -307,10 +315,12 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
         } else {
             targets += 1;
         }
-        let fdr = if targets > 0 {
+        let fdr = if targets == 0 {
+            1.0
+        } else if use_jeffreys {
             ((decoys as f64) + 0.5) / ((targets as f64) + 0.5)
         } else {
-            1.0
+            (decoys as f64) / (targets as f64)
         };
         psm.q_value = fdr.min(1.0);
     }
@@ -345,7 +355,11 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
             let t_above = (target_glycan_scores.len()
                 - target_glycan_scores.partition_point(|&s| s < psm.glycan_score))
             .max(1);
-            let gfdr = (((d_above as f64) + 0.5) / ((t_above as f64) + 0.5)).min(1.0);
+            let gfdr = if use_jeffreys {
+                (((d_above as f64) + 0.5) / ((t_above as f64) + 0.5)).min(1.0)
+            } else {
+                ((d_above as f64) / (t_above as f64)).min(1.0)
+            };
             psm.glycan_q_value = (gfdr * 1e5).round() / 1e5;
         }
         let mut order: Vec<usize> = (0..psms.len()).collect();
