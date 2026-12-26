@@ -4,6 +4,94 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+**Sage-Glycoproteomics** is an independent, open-source (MIT-licensed) intact N- and O-glycoproteomics fork of upstream [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`). Releases `v0.1.1`–`v0.1.9` were originally published under the prior working name `sage-glyco`.
+
+## [v0.1.11] - 2026-12-24
+### Changed
+- Made unoccupied base-Sage peptide search (`include_unoccupied`) opt-in (`false` by default in `GlycanSearchParameters` and `GlycanOptions`) to keep peak RSS low (`~1.9–2.6 GB`); set `"include_unoccupied": true` inside `"glycan"` to emit `results.sage.tsv` and `site_occupancy_summary.csv`.
+- Revised CID scoring (`crates/sage/src/glycan.rs`): removed the `da.min(0.25)` `backbone_frag_ppm` clamp and the stacked `0.60` `matched_y < 2` penalty; raised CID `mode_backbone_scale` from `0.15` to `0.75` (`0.85` EThcD, `1.0` otherwise); restored precursor mass-accuracy weighting for high-resolution Orbitrap CID (`ppm_pen_w = 2.5` when `prec_ppm <= 15.0`, `0.5` for wider precursors, `0.15` for `timsTOF`).
+- Updated version metadata (`Cargo.toml` for `sage-core` and `sage-cli`, `Cargo.lock`, `CITATION.cff`, `README.md`, `examples/tutorial.md`, `run_metadata.json`) to `0.1.11` and added `Gemini Helium (Medium)` alongside `Gemini 4 Hydrogen (Medium)` in AI-assisted engineering attribution.
+
+### Fixed
+- Standalone `o_linked` GlcNAc/GalNAc specificity (`crates/sage/src/glycan.rs`): pre-computes spectrum-level oxonium isomer ratio (`138/144`) once per spectrum, skips strongly GlcNAc-dominant (`ratio >= 3.0`) N-glycopeptide spectra on oxonium-diagnostic regimes, and applies GalNAc-enriched oxonium bonuses (`+20.0` for `ratio <= 1.0`, `+10.0` for `ratio <= 1.5`).
+- Adaptive FDR continuity correction (`crates/sage/src/glycan/fdr.rs`): uses Jeffreys `(D + 0.5) / (T + 0.5)` continuity correction only when `total_targets >= 50` on non-CID, non-O-only strata; uses plain empirical `D / T` for `CID`, standalone `o_linked`, and small cohorts (`< 50` targets) so decoy-free top hits are not blocked from clearing `q <= 0.01`.
+
+## [v0.1.10] - 2026-12-24
+### Changed
+- Renamed project and CLI binary from `sage-glyco` to **Sage-Glycoproteomics** (`sage-glycoproteomics`, output `results.sage_glycoproteomics.tsv`), establishing clean `main` (`lazear/sage` `4a051b2`) + `glycoproteomics` branches and updated CLI help/log output.
+
+### Added
+- Site macro-occupancy workflow (`include_unoccupied` / `--no-include-unoccupied`): routes oxonium-negative and unmatched spectra through base Sage under independent 1% spectrum FDR (`results.sage.tsv`) and writes `site_occupancy_summary.csv`.
+- User-supplied contaminant FASTA merging (`--contaminant-fasta`, `contaminant_tag`), optional matched-ion export (`--write-matched-ions`), `allow_neugc` target/decoy reform, and experimental multi-glycosite pairing (`max_glycans` up to `3`, default `1`).
+- Split-index `mode = "both"` acceleration and MS1 composition-aware isotope envelope scoring.
+- Jeffreys `(D + 0.5) / (T + 0.5)` continuity correction for peptide and glycan FDR estimation (replacing `(D + 1) / T`).
+- Paired HCD/EThcD-to-CID best-practice guidance in `examples/tutorial.md` and project history note in `README.md`.
+
+### Fixed
+- Enforced `monoisotope_offset >= 0` across all dissociation regimes (`eff_lo = 0`), eliminating systematic `Fuc(2)` vs. `NeuAc(1)` swaps in `EThcD`.
+- Counted cross-cleavage junction N-sequons via `glycosite_pos` in `site_occupancy_summary.csv` and auto-enabled `c`/`z` fragment ions for base-Sage unoccupied searches in `EThcD`/`ETD`/`AI-ETD` modes.
+- Fixed Docker release CI (`Dockerfile`, `.github/workflows/docker.yml`).
+
+## [v0.1.9] - 2026-12-20
+*(released under prior name `sage-glyco`)*
+### Added
+- Cross-platform GitHub Actions release packaging for Linux, macOS, and Windows (`build.yml` with `contents:write`), and real open-search evaluation metrics in `open_search.rs`.
+
+### Fixed
+- Resolved `lfq` and `runner` TODOs and purged dataset-specific test strings.
+
+## [v0.1.8] - 2026-12-20
+*(released under prior name `sage-glyco`)*
+### Added
+- Static built-in N+O glycan database (`crates/sage/data/default_glycan_database.tsv`, 635 GlyTouCan-annotated entries covering N-linked, O-linked, and `NeuGc` entrapment decoys) and custom static TSV override (`--glycan-db <PATH>` / `"glycan": { "database": "<PATH>" }`) supporting 1/2-column minimal and 8-column MIRAGE/GlyTouCan provenance schemas; updated `README.md` and `examples/tutorial.md` with custom TSV examples and `5..50` peptide length defaults.
+
+## [v0.1.7] - 2026-12-20
+*(released under prior name `sage-glyco`)*
+### Added
+- Modularized `crates/sage/src/glycan/` (`scoring.rs`, `localization.rs`, `triage.rs`, `candidates.rs`, `composition.rs`, `fdr.rs`, `library.rs`, `open_search.rs`).
+- GlyTouCan accession and `definition_level` TSV columns (`preset_tier_glytoucan.tsv` and 344/344 composition-level GlyTouCan accessions in `human_serum_glycans.tsv`).
+- 9-feature LDA with `decoy_p98` Pass-1 initialization, Pass-2 open-delta discovery, windowed hyperscore, adaptive `ppm_sigma`, timsTOF O-oxonium bonus, CID 80-peak Y-voting (`matched_y >= 2` anchor), and ETD `cz_norm_adj` / `base_intensity` normalization.
+
+## [v0.1.6] - 2026-12-20
+*(released under prior name `sage-glyco`)*
+### Added
+- Cross-cleavage C-terminal `N-[KR]-[STC]` sequon indexing; bare `c`/`z` and `3+` glyco-`c`/`z` ions, length normalization, consecutive run bonus, `Y0+Y1` co-occurrence bonus, and `Hex >= 1` N-core check.
+
+### Fixed
+- 2-pass LDA and runner-up `delta_score` calculation, 2.5 ppm LDA calibration, and CID neutral-loss scoring.
+
+## [v0.1.5] - 2026-12-19
+*(released under prior name `sage-glyco`)*
+### Added
+- Structured glycan library module (`library.rs`), `YComplementaryIndex` pre-screening, isotope envelope handling, regime triage, sialic-acid loss hypotheses (`allow_sialic_loss`), `timsTOF` `tolerance_1_k0` ion mobility windowing, 6-feature LDA + FLR audit, Pass-2 open-delta search foundation, and additive TSV schema.
+
+### Fixed
+- Bypassed `YComplementaryIndex` pre-filter for `c`/`z`-dominated `EThcD` spectra.
+
+## [v0.1.4] - 2026-12-18
+*(prior name `sage-glyco`)*
+### Added
+- Expanded `ETD`/`EThcD` coverage, hard `m/z 308/290` `NeuGc` oxonium gate, CID noise suppression, and initial `README.md`.
+
+## [v0.1.3] - 2026-12-18
+*(prior name `sage-glyco`)*
+### Added
+- Absolute `Da` fragment tolerance for ion-trap `CID`, extended `auto` dissociation dispatch, `NeuAc`/`NeuGc` oxonium gating, and Rust CI workflow.
+
+## [v0.1.2] - 2026-12-18
+*(prior name `sage-glyco`)*
+### Added
+- Context-aware glycan libraries (`human_serum`, `plant`, `fungal`, `viral`), `NeuGc` entrapment decoys, `delta_score` LDA feature, and non-canonical `N-X-C` sequon support.
+
+## [v0.1.1] - 2026-12-18
+*(prior name `sage-glyco`)*
+### Added
+- Initial intact N/O-glycoproteomics search engine forked from `lazear/sage` (`v0.15.0-beta.2`, commit `4a051b2`): 18-plex oxonium ion triage, vectorized precursor mass-offset lookup, `Y`-ion ladder and backbone scoring, and 2D target-decoy FDR.
+
+---
+
+## Upstream Sage History (lazear/sage)
+
 ## [v0.15.0]
 ### Added
 - Support for named modifications using `{"mass": 15.9949, "name": "UniMod:35"}`
