@@ -16,6 +16,7 @@ pub mod open_search;
 pub mod scoring;
 pub mod substituents;
 pub mod triage;
+pub mod unassigned;
 pub use localization::*;
 pub use triage::*;
 
@@ -1453,12 +1454,12 @@ impl RustGlycoSearchEngine {
     }
 
     /// Search a single `ProcessedSpectrum` in native Rust (without MS1 envelope data).
-    /// Returns `(is_oxonium_positive, Option<GlycanPSMRecord>)`.
+    /// Returns a [`unassigned::SpectrumOutcome`] with named gate status (`evidence: None` when list off).
     pub fn search_spectrum(
         &self,
         spec: &crate::spectrum::ProcessedSpectrum,
         filename: &str,
-    ) -> (bool, Option<GlycanPSMRecord>) {
+    ) -> unassigned::SpectrumOutcome {
         self.search_spectrum_with_ms1(spec, filename, None)
     }
 
@@ -1468,13 +1469,24 @@ impl RustGlycoSearchEngine {
         spec: &crate::spectrum::ProcessedSpectrum,
         filename: &str,
         ms1_env_opt: Option<[f64; 5]>,
-    ) -> (bool, Option<GlycanPSMRecord>) {
-        if spec.level != 2 || spec.masses.len() < 8 {
-            return (false, None);
+    ) -> unassigned::SpectrumOutcome {
+        if spec.level != 2 {
+            return unassigned::SpectrumOutcome::rejected(false, unassigned::EarlyGateOutcome::NotMs2);
+        }
+        if spec.masses.len() < 8 {
+            return unassigned::SpectrumOutcome::rejected(
+                false,
+                unassigned::EarlyGateOutcome::TooFewPeaks,
+            );
         }
         let precursor = match spec.precursors.first() {
             Some(p) if p.mz > 100.0 => p,
-            _ => return (false, None),
+            _ => {
+                return unassigned::SpectrumOutcome::rejected(
+                    false,
+                    unassigned::EarlyGateOutcome::MissingPrecursor,
+                );
+            }
         };
 
         let mut peaks = Vec::with_capacity(spec.masses.len());
@@ -1488,7 +1500,10 @@ impl RustGlycoSearchEngine {
             peaks.push((mz, inten));
         }
         if base_intensity <= 0.0 {
-            return (false, None);
+            return unassigned::SpectrumOutcome::rejected(
+                false,
+                unassigned::EarlyGateOutcome::ZeroBaseIntensity,
+            );
         }
         peaks.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -1616,7 +1631,10 @@ impl RustGlycoSearchEngine {
             _ => ox_count >= 2,
         };
         if self.params.oxonium_triage && !is_oxonium_positive {
-            return (false, None);
+            return unassigned::SpectrumOutcome::rejected(
+                false,
+                unassigned::EarlyGateOutcome::OxoniumTriageFailed,
+            );
         }
 
         // Wide-tolerance CID grass suppression: keep top-6 peaks per 100 m/z bin so ±0.5 Da windows
@@ -1646,7 +1664,10 @@ impl RustGlycoSearchEngine {
         // In standalone o_linked mode on oxonium-diagnostic spectra, skip strongly GlcNAc-dominant
         // (N-linked) spectra so unclaimed N-glycopeptides do not flood the S/T target/decoy pool.
         if self.params.mode == GlycanMode::OLinked && ox_diag_mode && ox_iso_ratio_spec >= 3.0 {
-            return (false, None);
+            return unassigned::SpectrumOutcome::rejected(
+                false,
+                unassigned::EarlyGateOutcome::OLinkedGlcNacDominantSkip,
+            );
         }
 
         // Candidate charges: if precursor charge is annotated and >= 2, use it; otherwise test z=2,3,4
@@ -2460,7 +2481,13 @@ impl RustGlycoSearchEngine {
             psm.delta_score = (ds * 100.0).round() / 100.0;
         }
 
-        (is_oxonium_positive, best_psm)
+        match best_psm {
+            Some(psm) => unassigned::SpectrumOutcome::accepted(is_oxonium_positive, psm),
+            None => unassigned::SpectrumOutcome::rejected(
+                is_oxonium_positive,
+                unassigned::EarlyGateOutcome::CandidateExhausted,
+            ),
+        }
     }
 
     /// Compute Fisher Linear Discriminant rescoring (`FR-GS-24`), target-decoy `q_value`,
@@ -2995,7 +3022,8 @@ mod tests {
             mobilities: vec![],
         };
 
-        let (ox_pos, psm_opt) = engine.search_spectrum(&spec, "test.mgf");
+        let outcome = engine.search_spectrum(&spec, "test.mgf");
+        let (ox_pos, psm_opt) = (outcome.is_oxonium_positive, outcome.psm);
         assert!(ox_pos);
         let psm = psm_opt.expect("expected target glycopeptide PSM");
         assert_eq!(psm.peptide, "AANASK");
@@ -3087,7 +3115,7 @@ mod tests {
             library_report: library::LibraryLoadReport::default(),
         };
 
-        let (_, psm_opt) = engine.search_spectrum(&spec, "multi.mzML");
+        let psm_opt = engine.search_spectrum(&spec, "multi.mzML").psm;
         let psm = psm_opt.expect("expected N+O Multi2 PSM");
         assert_eq!(psm.glycan_count, 2);
         assert!(psm.site_glycan_assignments.contains("N3:") && psm.site_glycan_assignments.contains("S5:"));
@@ -3304,7 +3332,7 @@ mod tests {
             charges: vec![1, 1, 1, 1, 1, 1, 1, 1],
             mobilities: vec![],
         };
-        let (_, psm_opt) = engine.search_spectrum(&spec, "test.mgf");
+        let psm_opt = engine.search_spectrum(&spec, "test.mgf").psm;
         let psm = psm_opt.expect("expected NeuAc PSM");
         assert_eq!(psm.glycan_role, "target");
     }
@@ -3385,8 +3413,8 @@ mod tests {
             }],
         };
 
-        assert!(make_engine(None).search_spectrum(&spec, "cid.mgf").1.is_none());
-        assert!(make_engine(Some(0.5)).search_spectrum(&spec, "cid.mgf").1.is_some());
+        assert!(make_engine(None).search_spectrum(&spec, "cid.mgf").psm.is_none());
+        assert!(make_engine(Some(0.5)).search_spectrum(&spec, "cid.mgf").psm.is_some());
     }
 
     #[test]
@@ -3463,7 +3491,7 @@ mod tests {
             }],
         };
 
-        let (_, psm_opt) = engine.search_spectrum(&spec, "etd.mgf");
+        let psm_opt = engine.search_spectrum(&spec, "etd.mgf").psm;
         let psm = psm_opt.expect("ETD should match c/z glycopeptide without Y0/Y1 and without oxonium gate");
         assert_eq!(psm.peptide, "AANASK");
         assert!(psm.glycan_score > 0.0);
@@ -3495,5 +3523,78 @@ mod tests {
         let etd_peaks = (0..10).map(|i| (120.0 + (i as f64) * 50.0, 500.0)).collect::<Vec<_>>();
         let etd = resolve_dissociation_mode(DissociationMode::Auto, &etd_peaks, base, 0.02, false);
         assert_eq!(etd, DissociationMode::Etd);
+    }
+
+    #[test]
+    fn test_early_gate_outcomes_named_and_zero_alloc() {
+        use crate::spectrum::{Precursor, ProcessedSpectrum};
+        let base_engine = |mode: GlycanMode, ox_triage: bool| RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode,
+                oxonium_triage: ox_triage,
+                ..Default::default()
+            },
+            glycans: Vec::new(),
+            glycan_linkages: Vec::new(),
+            peptides: Vec::new(),
+            o_peptides: Vec::new(),
+            y_index: candidates::YComplementaryIndex::build(&[]),
+            glytoucan_map: std::collections::HashMap::new(),
+            library_report: library::LibraryLoadReport::default(),
+            multi_pairs: Vec::new(),
+        };
+        let make_spec = |level: u8, n_peaks: usize, prec_mz: f32, inten: f32| ProcessedSpectrum {
+            level,
+            id: "s1".into(),
+            file_id: 0,
+            scan_start_time: 1.0,
+            ion_injection_time: 1.0,
+            precursors: if prec_mz > 0.0 {
+                vec![Precursor {
+                    mz: prec_mz,
+                    charge: Some(2),
+                    ..Default::default()
+                }]
+            } else {
+                Vec::new()
+            },
+            masses: (0..n_peaks).map(|i| 200.0 + (i as f32) * 50.0).collect(),
+            intensities: vec![inten; n_peaks],
+            total_ion_current: inten * (n_peaks as f32),
+            charges: vec![1; n_peaks],
+            mobilities: Vec::new(),
+        };
+
+        let eng = base_engine(GlycanMode::NLinked, true);
+        let o1 = eng.search_spectrum(&make_spec(1, 10, 800.0, 100.0), "t.mgf");
+        assert_eq!(o1.gate, unassigned::EarlyGateOutcome::NotMs2);
+        assert!(o1.evidence.is_none());
+
+        let o2 = eng.search_spectrum(&make_spec(2, 5, 800.0, 100.0), "t.mgf");
+        assert_eq!(o2.gate, unassigned::EarlyGateOutcome::TooFewPeaks);
+        assert!(o2.evidence.is_none());
+
+        let o3 = eng.search_spectrum(&make_spec(2, 10, 0.0, 100.0), "t.mgf");
+        assert_eq!(o3.gate, unassigned::EarlyGateOutcome::MissingPrecursor);
+        assert!(o3.evidence.is_none());
+
+        let o4 = eng.search_spectrum(&make_spec(2, 10, 800.0, 0.0), "t.mgf");
+        assert_eq!(o4.gate, unassigned::EarlyGateOutcome::ZeroBaseIntensity);
+        assert!(o4.evidence.is_none());
+
+        let o5 = eng.search_spectrum(&make_spec(2, 10, 800.0, 100.0), "t.mgf");
+        assert_eq!(o5.gate, unassigned::EarlyGateOutcome::OxoniumTriageFailed);
+        assert!(o5.evidence.is_none());
+
+        // O-linked GlcNAc-dominant skip (138/144 ratio >= 3.0)
+        let o_eng = base_engine(GlycanMode::OLinked, true);
+        let mut glcnac_spec = make_spec(2, 10, 800.0, 100.0);
+        let p = crate::mass::PROTON;
+        glcnac_spec.masses = vec![138.0550 - p, 144.0655 - p, 204.0867 - p, 366.1395 - p, 500.0 - p, 600.0 - p, 700.0 - p, 800.0 - p];
+        glcnac_spec.charges = vec![1; 8];
+        glcnac_spec.intensities = vec![900.0, 100.0, 1000.0, 500.0, 100.0, 100.0, 100.0, 100.0];
+        let o6 = o_eng.search_spectrum(&glcnac_spec, "t.mgf");
+        assert_eq!(o6.gate, unassigned::EarlyGateOutcome::OLinkedGlcNacDominantSkip);
+        assert!(o6.evidence.is_none());
     }
 }

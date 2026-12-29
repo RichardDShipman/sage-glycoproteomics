@@ -2024,7 +2024,8 @@ impl Runner {
                     } else {
                         None
                     };
-                    let (is_ox, psm_opt) = glyco_engine.search_spectrum_with_ms1(spec, fname, ms1_env_opt);
+                    let outcome = glyco_engine.search_spectrum_with_ms1(spec, fname, ms1_env_opt);
+                    let (is_ox, psm_opt) = (outcome.is_oxonium_positive, outcome.psm);
                     let ions = if write_ions {
                         if let Some(ref psm) = psm_opt {
                             if !psm.is_decoy {
