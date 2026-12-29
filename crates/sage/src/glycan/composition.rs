@@ -196,6 +196,15 @@ fn poly_mul5(a: [f64; 5], b: [f64; 5]) -> [f64; 5] {
     out
 }
 
+/// Return `true` when a composition matches the agalacto/extended N-glycan core shape
+/// (`Hex >= 3` and `HexNAc >= 4`) that bled onto S/T peptides in `o_linked` mode on
+/// `PXD018920` `P02763` `aAGPgal` (`Hex(3)HexNAc(5)`: 58 trypsin / 219 chymotrypsin PSMs).
+/// Task `T07` Pathway A: exclude these compositions strictly from O-linked evaluation while
+/// leaving the N-linked peptide pool untouched.
+pub fn is_n_core_bleed_for_o_linked(comp: &GlycanComposition) -> bool {
+    comp.hex >= 3 && comp.hexnac >= 4
+}
+
 /// Cosine similarity between two 5-rung isotope envelopes in `[0.0, 1.0]`.
 pub fn envelope_cosine_similarity(a: &[f64; 5], b: &[f64; 5]) -> f64 {
     let mut dot = 0.0;
@@ -231,5 +240,16 @@ mod tests {
         assert!((env[0] - 79.7).abs() < 2.0, "M={}", env[0]);
         assert!((env[2] - 72.0).abs() < 2.5, "M+2={}", env[2]);
         assert!((env[3] - 37.9).abs() < 2.5, "M+3={}", env[3]);
+    }
+
+    #[test]
+    fn test_n_core_bleed_gate_for_o_linked() {
+        assert!(is_n_core_bleed_for_o_linked(&GlycanComposition::new(3, 5, 0, 0)));
+        assert!(is_n_core_bleed_for_o_linked(&GlycanComposition::new(3, 4, 0, 0)));
+        assert!(is_n_core_bleed_for_o_linked(&GlycanComposition::new(5, 4, 1, 2)));
+        assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(1, 1, 0, 0)));
+        assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(1, 1, 0, 2)));
+        assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(2, 2, 1, 0)));
+        assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(2, 5, 0, 0)));
     }
 }

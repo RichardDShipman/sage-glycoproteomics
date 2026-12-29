@@ -1742,6 +1742,10 @@ impl RustGlycoSearchEngine {
                     .get(glycan_idx)
                     .copied()
                     .unwrap_or(library::LinkageClass::Both);
+                let o_bleed = composition::is_n_core_bleed_for_o_linked(glycan);
+                if self.params.mode == GlycanMode::OLinked && o_bleed {
+                    continue;
+                }
                 if (self.params.mode == GlycanMode::NLinked
                     || (self.params.mode == GlycanMode::Both
                         && glycan_lc == library::LinkageClass::N))
@@ -1829,11 +1833,12 @@ impl RustGlycoSearchEngine {
                     continue;
                 }
 
+                let o_pool: &[IndexedGlycoPeptide] = if o_bleed { &[] } else { &self.o_peptides };
                 let pools: [&[IndexedGlycoPeptide]; 2] = if self.params.mode == GlycanMode::Both {
                     match glycan_lc {
                         library::LinkageClass::N => [&self.peptides, &[]],
-                        library::LinkageClass::O => [&[], &self.o_peptides],
-                        library::LinkageClass::Both => [&self.peptides, &self.o_peptides],
+                        library::LinkageClass::O => [&[], o_pool],
+                        library::LinkageClass::Both => [&self.peptides, o_pool],
                     }
                 } else {
                     [&self.peptides, &[]]
