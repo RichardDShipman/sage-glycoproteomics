@@ -268,11 +268,14 @@ impl GlycanComposition {
             + (self.sulf as f64) * SULF_MASS
     }
 
-    /// Generates theoretical intact glycosidic Y-ions and neutral loss ions
-    pub fn theoretical_y_ions(&self, pep_mass: f64, max_charge: u8) -> Vec<GlycopeptideFragment> {
+    /// Zero-allocation iterator over theoretical intact glycosidic Y-ions (`T12`).
+    pub fn for_each_theoretical_y_ion(
+        &self,
+        pep_mass: f64,
+        max_charge: u8,
+        mut f: impl FnMut(GlycopeptideFragment),
+    ) {
         let proton = 1.00727646677;
-        let mut frags = Vec::with_capacity(16);
-
         let y0_neutral = pep_mass;
         let y1_neutral = pep_mass + HEXNAC_MASS;
         let y1_fuc_neutral = pep_mass + HEXNAC_MASS + DHEX_MASS;
@@ -283,47 +286,47 @@ impl GlycanComposition {
 
         for z in 1..=max_charge.clamp(1, 3) {
             let z_f = z as f64;
-            frags.push(GlycopeptideFragment {
+            f(GlycopeptideFragment {
                 kind: GlycopeptideFragmentKind::Y0,
                 mz: (y0_neutral + z_f * proton) / z_f,
                 charge: z,
             });
             if self.hexnac >= 1 {
-                frags.push(GlycopeptideFragment {
+                f(GlycopeptideFragment {
                     kind: GlycopeptideFragmentKind::Y1,
                     mz: (y1_neutral + z_f * proton) / z_f,
                     charge: z,
                 });
             }
             if self.hexnac >= 1 && self.dhex >= 1 {
-                frags.push(GlycopeptideFragment {
+                f(GlycopeptideFragment {
                     kind: GlycopeptideFragmentKind::Y1Fuc,
                     mz: (y1_fuc_neutral + z_f * proton) / z_f,
                     charge: z,
                 });
             }
             if self.hexnac >= 2 {
-                frags.push(GlycopeptideFragment {
+                f(GlycopeptideFragment {
                     kind: GlycopeptideFragmentKind::Y2,
                     mz: (y2_neutral + z_f * proton) / z_f,
                     charge: z,
                 });
             }
             if self.hexnac >= 2 && self.hex >= 1 {
-                frags.push(GlycopeptideFragment {
+                f(GlycopeptideFragment {
                     kind: GlycopeptideFragmentKind::Y3,
                     mz: (y3_neutral + z_f * proton) / z_f,
                     charge: z,
                 });
             }
             if self.hexnac >= 2 && self.hex >= 3 {
-                frags.push(GlycopeptideFragment {
+                f(GlycopeptideFragment {
                     kind: GlycopeptideFragmentKind::YCore,
                     mz: (ycore_neutral + z_f * proton) / z_f,
                     charge: z,
                 });
                 if self.dhex >= 1 {
-                    frags.push(GlycopeptideFragment {
+                    f(GlycopeptideFragment {
                         kind: GlycopeptideFragmentKind::YCoreFuc,
                         mz: (ycore_fuc_neutral + z_f * proton) / z_f,
                         charge: z,
@@ -331,7 +334,62 @@ impl GlycanComposition {
                 }
             }
         }
+    }
+
+    /// Generates theoretical intact glycosidic Y-ions and neutral loss ions
+    pub fn theoretical_y_ions(&self, pep_mass: f64, max_charge: u8) -> Vec<GlycopeptideFragment> {
+        let mut frags = Vec::with_capacity(16);
+        self.for_each_theoretical_y_ion(pep_mass, max_charge, |frag| frags.push(frag));
         frags
+    }
+
+    /// Zero-allocation iterator over precursor sequential glycosidic neutral loss ions (`T12`).
+    pub fn for_each_theoretical_neutral_loss_ion(
+        &self,
+        precursor_neutral_mass: f64,
+        max_charge: u8,
+        mut f: impl FnMut(GlycopeptideFragment),
+    ) {
+        let proton = 1.00727646677;
+        let mut losses = [0.0_f64; 6];
+        let mut n_losses = 0usize;
+        if self.neuac >= 1 {
+            losses[n_losses] = NEUAC_MASS;
+            n_losses += 1;
+        }
+        if self.neugc >= 1 {
+            losses[n_losses] = NEUGC_MASS;
+            n_losses += 1;
+        }
+        if self.hex >= 1 {
+            losses[n_losses] = HEX_MASS;
+            n_losses += 1;
+        }
+        if self.hexnac >= 1 {
+            losses[n_losses] = HEXNAC_MASS;
+            n_losses += 1;
+        }
+        if self.dhex >= 1 {
+            losses[n_losses] = DHEX_MASS;
+            n_losses += 1;
+        }
+        if self.hex >= 1 && self.hexnac >= 1 {
+            losses[n_losses] = HEX_MASS + HEXNAC_MASS;
+            n_losses += 1;
+        }
+
+        for z in 1..=max_charge.clamp(1, 4) {
+            let z_f = z as f64;
+            for &loss in &losses[..n_losses] {
+                if precursor_neutral_mass > loss + 100.0 {
+                    f(GlycopeptideFragment {
+                        kind: GlycopeptideFragmentKind::GlycanNeutralLoss,
+                        mz: ((precursor_neutral_mass - loss) + z_f * proton) / z_f,
+                        charge: z,
+                    });
+                }
+            }
+        }
     }
 
     /// Generates theoretical precursor sequential glycosidic neutral loss ions for resonant CID
@@ -342,40 +400,10 @@ impl GlycanComposition {
         precursor_neutral_mass: f64,
         max_charge: u8,
     ) -> Vec<GlycopeptideFragment> {
-        let proton = 1.00727646677;
         let mut frags = Vec::with_capacity(12);
-        let mut losses = Vec::with_capacity(6);
-        if self.neuac >= 1 {
-            losses.push(NEUAC_MASS);
-        }
-        if self.neugc >= 1 {
-            losses.push(NEUGC_MASS);
-        }
-        if self.hex >= 1 {
-            losses.push(HEX_MASS);
-        }
-        if self.hexnac >= 1 {
-            losses.push(HEXNAC_MASS);
-        }
-        if self.dhex >= 1 {
-            losses.push(DHEX_MASS);
-        }
-        if self.hex >= 1 && self.hexnac >= 1 {
-            losses.push(HEX_MASS + HEXNAC_MASS);
-        }
-
-        for z in 1..=max_charge.clamp(1, 4) {
-            let z_f = z as f64;
-            for &loss in &losses {
-                if precursor_neutral_mass > loss + 100.0 {
-                    frags.push(GlycopeptideFragment {
-                        kind: GlycopeptideFragmentKind::GlycanNeutralLoss,
-                        mz: ((precursor_neutral_mass - loss) + z_f * proton) / z_f,
-                        charge: z,
-                    });
-                }
-            }
-        }
+        self.for_each_theoretical_neutral_loss_ion(precursor_neutral_mass, max_charge, |frag| {
+            frags.push(frag)
+        });
         frags
     }
 
@@ -2102,8 +2130,7 @@ impl RustGlycoSearchEngine {
                         let mut has_y1_or_y1fuc = false;
 
                         let y_base_mass = pep.mass;
-                        let y_frags = glycan.theoretical_y_ions(y_base_mass, charge);
-                        for frag in &y_frags {
+                        glycan.for_each_theoretical_y_ion(y_base_mass, charge, |frag| {
                             let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
                             if inten > 0.0 {
                                 matched_y += 1;
@@ -2135,7 +2162,7 @@ impl RustGlycoSearchEngine {
                                     _ => {}
                                 }
                             }
-                        }
+                        });
                         if has_y0 && has_y1_or_y1fuc && matched_y >= 2 {
                             frag_score += 25.0;
                         }
@@ -2149,17 +2176,17 @@ impl RustGlycoSearchEngine {
                             if yv_cnt > 0.0 {
                                 frag_score += 15.0 * yv_cnt;
                             }
-                            let nl_frags = glycan.theoretical_neutral_loss_ions(
+                            glycan.for_each_theoretical_neutral_loss_ion(
                                 pep.mass + *glycan_mass,
                                 charge,
+                                |frag| {
+                                    let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
+                                    if inten > 0.0 {
+                                        nl_matched_cid += 1;
+                                        frag_score += 6.0 * (1.0 + (inten / base_intensity * 100.0).ln_1p());
+                                    }
+                                },
                             );
-                            for frag in &nl_frags {
-                                let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
-                                if inten > 0.0 {
-                                    nl_matched_cid += 1;
-                                    frag_score += 6.0 * (1.0 + (inten / base_intensity * 100.0).ln_1p());
-                                }
-                            }
                         } else if matches!(
                             active_mode,
                             DissociationMode::Ethcd
@@ -2187,16 +2214,16 @@ impl RustGlycoSearchEngine {
                                 }
                             }
                             if active_mode == DissociationMode::Etcid {
-                                let nl_frags = glycan.theoretical_neutral_loss_ions(
+                                glycan.for_each_theoretical_neutral_loss_ion(
                                     pep.mass + *glycan_mass,
                                     charge,
+                                    |frag| {
+                                        let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
+                                        if inten > 0.0 {
+                                            frag_score += 6.0 * (1.0 + (inten / base_intensity * 100.0).ln_1p());
+                                        }
+                                    },
                                 );
-                                for frag in &nl_frags {
-                                    let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
-                                    if inten > 0.0 {
-                                        frag_score += 6.0 * (1.0 + (inten / base_intensity * 100.0).ln_1p());
-                                    }
-                                }
                             }
                             if active_mode == DissociationMode::AiEtd {
                                 frag_score *= 1.12;
@@ -2576,8 +2603,7 @@ impl RustGlycoSearchEngine {
 
                             // FR-GS-23: Per-scan non-isobaric mass-shifted decoy glycan Y-ladder score
                             let mut decoy_glycan_score = (ox_count as f64) * 2.5;
-                            let decoy_y_frags = glycan.theoretical_y_ions(pep.mass + decoy_shift_da, charge);
-                            for frag in &decoy_y_frags {
+                            glycan.for_each_theoretical_y_ion(pep.mass + decoy_shift_da, charge, |frag| {
                                 let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
                                 if inten > 0.0 {
                                     let w = match frag.kind {
@@ -2588,7 +2614,7 @@ impl RustGlycoSearchEngine {
                                     };
                                     decoy_glycan_score += w * (1.0 + (inten / base_intensity * 100.0).ln_1p());
                                 }
-                            }
+                            });
 
                             best_psm = Some(GlycanPSMRecord {
                                 scan: spec.id.clone(),

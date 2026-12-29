@@ -164,6 +164,12 @@ fn main() -> anyhow::Result<()> {
                 .help("Disable unassigned spectra list output (default)"),
         )
         .arg(
+            Arg::new("resume")
+                .long("resume")
+                .action(clap::ArgAction::SetTrue)
+                .help("Resume a multi-file --glycan run from glyco_checkpoint.json in the output directory"),
+        )
+        .arg(
             Arg::new("disable-telemetry")
                 .long("disable-telemetry-i-dont-want-to-improve-sage")
                 .action(clap::ArgAction::SetFalse)
@@ -205,6 +211,7 @@ fn main() -> anyhow::Result<()> {
         .get_one::<bool>("disable-telemetry")
         .copied()
         .unwrap_or(true);
+    let resume = matches.get_one::<bool>("resume").copied().unwrap_or(false);
 
     let input = Input::from_arguments(matches)?;
 
@@ -212,6 +219,7 @@ fn main() -> anyhow::Result<()> {
         .build()
         .and_then(|parameters| Runner::new(parameters, parallel))?;
     runner.set_telemetry_enabled(send_telemetry);
+    runner.set_resume_enabled(resume);
     if send_telemetry {
         log::info!(
             "Telemetry: enabled (pass --disable-telemetry-i-dont-want-to-improve-sage to opt out)"

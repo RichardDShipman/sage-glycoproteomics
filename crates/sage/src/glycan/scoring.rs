@@ -29,8 +29,17 @@ pub(crate) fn score_backbone_by_ions(
     let decoy_shift = 0.0;
     let mut score = 0.0;
     let mut matched = 0usize;
-    let mut b_hits = vec![false; n];
-    let mut y_hits = vec![false; n];
+    let mut b_stack = [false; 64];
+    let mut y_stack = [false; 64];
+    let mut b_heap: Vec<bool>;
+    let mut y_heap: Vec<bool>;
+    let (b_hits, y_hits): (&mut [bool], &mut [bool]) = if n <= 64 {
+        (&mut b_stack[..n], &mut y_stack[..n])
+    } else {
+        b_heap = vec![false; n];
+        y_heap = vec![false; n];
+        (&mut b_heap[..n], &mut y_heap[..n])
+    };
 
     // Prefix b-ions (b1 .. b_{n-1}) and b+HexNAc covering site_index
     let mut prefix_mass = decoy_shift;

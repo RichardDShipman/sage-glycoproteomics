@@ -35,6 +35,7 @@ pub struct Runner {
     preflight_estimate: Option<sage_core::glycan::preflight::PreflightEstimate>,
     unsupported_mod_warnings: Vec<String>,
     telemetry_enabled: bool,
+    resume_enabled: bool,
 }
 
 #[derive(Default)]
@@ -93,6 +94,10 @@ impl FromIterator<RawSpectrum> for RawSpectrumAccumulator {
 impl Runner {
     pub fn set_telemetry_enabled(&mut self, enabled: bool) {
         self.telemetry_enabled = enabled;
+    }
+
+    pub fn set_resume_enabled(&mut self, enabled: bool) {
+        self.resume_enabled = enabled;
     }
 
     pub fn new(parameters: Search, parallel: usize) -> anyhow::Result<Self> {
@@ -263,6 +268,7 @@ impl Runner {
                             preflight_estimate: None,
                             unsupported_mod_warnings: Vec::new(),
                             telemetry_enabled: false,
+                            resume_enabled: false,
                         };
                         let peptides = mini_runner.prefilter_peptides(parallel, fasta);
                         parameters.database.clone().build_from_peptides(peptides)
@@ -298,6 +304,7 @@ impl Runner {
             preflight_estimate,
             unsupported_mod_warnings,
             telemetry_enabled: true,
+            resume_enabled: false,
         })
     }
 
@@ -2070,8 +2077,39 @@ impl Runner {
             None
         };
 
+        let mut completed_files: Vec<String> = Vec::new();
+        let mut prior_completed: HashSet<String> = HashSet::new();
+        if self.resume_enabled {
+            if let Some(ckpt) = super::checkpoint::load_checkpoint(&self.parameters.output_directory)? {
+                info!(
+                    "Resuming from checkpoint: {} completed files, partial_total_ms2={}, partial_oxonium_positive={}",
+                    ckpt.completed_files.len(),
+                    ckpt.partial_total_ms2,
+                    ckpt.partial_oxonium_positive
+                );
+                total_ms2_scans = ckpt.partial_total_ms2;
+                oxonium_positive_scans = ckpt.partial_oxonium_positive;
+                for f in ckpt.completed_files {
+                    prior_completed.insert(f.clone());
+                    completed_files.push(f);
+                }
+            }
+        }
+
         let batch_size = parallel.max(1);
         for (chunk_idx, chunk) in self.parameters.mzml_paths.chunks(batch_size).enumerate() {
+            let chunk_names: Vec<String> = chunk
+                .iter()
+                .map(|url| {
+                    sage_cloudpath::filename(url)
+                        .unwrap_or_else(|| url.as_str())
+                        .to_string()
+                })
+                .collect();
+            if self.resume_enabled && chunk_names.iter().all(|n| prior_completed.contains(n)) {
+                info!("Skipping completed checkpoint chunk: {:?}", chunk_names);
+                continue;
+            }
             let (mut ms1, msn_spectra) = self.read_processed_spectra(chunk, chunk_idx, batch_size);
             ms1.sort_by(|a, b| a.scan_start_time.total_cmp(&b.scan_start_time));
             let search_start = Instant::now();
@@ -2079,6 +2117,7 @@ impl Runner {
             total_ms2_scans += ms2_count;
 
             let write_ions = self.parameters.write_matched_ions;
+            let progress = AtomicUsize::new(0);
             let chunk_results: Vec<(
                 bool,
                 Option<sage_core::glycan::GlycanPSMRecord>,
@@ -2108,6 +2147,14 @@ impl Runner {
                         None
                     };
                     let outcome = glyco_engine.search_spectrum_with_ms1(spec, fname, ms1_env_opt);
+                    if spec.level == 2 {
+                        let done = progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                        if done % 2_000 == 0 {
+                            let ms = search_start.elapsed().as_millis().max(1) as usize;
+                            let sp_s = done * 1000 / ms;
+                            info!("- glyco progress: {}/{} spectra ({} spectra/s)", done, ms2_count, sp_s);
+                        }
+                    }
                     let (is_ox, psm_opt, ev_opt) = (
                         outcome.is_oxonium_positive,
                         outcome.psm,
@@ -2255,6 +2302,20 @@ impl Runner {
                 rate,
                 all_psms.len()
             );
+            for n in chunk_names {
+                if !completed_files.contains(&n) {
+                    completed_files.push(n);
+                }
+            }
+            let ckpt = super::checkpoint::GlycoCheckpoint::new(
+                completed_files.clone(),
+                total_ms2_scans,
+                oxonium_positive_scans,
+                all_psms.len(),
+            );
+            if let Err(e) = super::checkpoint::save_checkpoint(&self.parameters.output_directory, &ckpt) {
+                log::warn!("Failed to write glyco_checkpoint.json: {e}");
+            }
         }
 
         self.spectra_searched
@@ -3018,6 +3079,15 @@ impl Runner {
             obj.insert(
                 "output_layers_emitted".to_string(),
                 serde_json::json!(output_layers_emitted),
+            );
+            obj.insert(
+                "regime_throughput".to_string(),
+                serde_json::json!({
+                    "mode": glycan_params.fragmentation_mode.as_str(),
+                    "ms2_scans": total_ms2_scans,
+                    "elapsed_sec": (elapsed_sec * 100.0).round() / 100.0,
+                    "spectra_per_sec": (total_ms2_scans as f64 / elapsed_sec.max(0.01)).round(),
+                }),
             );
         }
 
