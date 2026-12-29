@@ -112,6 +112,9 @@ pub struct GlycanSearchParameters {
     /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: false)
     #[serde(default)]
     pub include_unoccupied: bool,
+    /// [EXPERIMENTAL] Collect read-only unassigned spectra evidence at existing gates (default: false; zero scoring/FDR feedback)
+    #[serde(default)]
+    pub unassigned_spectra: bool,
 }
 
 fn default_true() -> bool {
@@ -163,6 +166,7 @@ impl Default for GlycanSearchParameters {
             allow_neugc: true,
             max_glycans: 1,
             include_unoccupied: false,
+            unassigned_spectra: false,
         }
     }
 }
@@ -186,6 +190,9 @@ impl GlycanSearchParameters {
         }
         if self.include_unoccupied {
             active.push("include_unoccupied");
+        }
+        if self.unassigned_spectra {
+            active.push("unassigned_spectra");
         }
         match self.fragmentation_mode {
             DissociationMode::TimsTofPasef => active.push("fragmentation_mode:timstof_pasef"),
@@ -1526,22 +1533,44 @@ impl RustGlycoSearchEngine {
         filename: &str,
         ms1_env_opt: Option<[f64; 5]>,
     ) -> unassigned::SpectrumOutcome {
+        let collect = self.params.unassigned_spectra;
         if spec.level != 2 {
-            return unassigned::SpectrumOutcome::rejected(false, unassigned::EarlyGateOutcome::NotMs2);
+            let gate = unassigned::EarlyGateOutcome::NotMs2;
+            return if collect {
+                unassigned::SpectrumOutcome::rejected_with_evidence(
+                    false,
+                    gate,
+                    unassigned::UnassignedEvidence::from_early_gate(gate),
+                )
+            } else {
+                unassigned::SpectrumOutcome::rejected(false, gate)
+            };
         }
         if spec.masses.len() < 8 {
-            return unassigned::SpectrumOutcome::rejected(
-                false,
-                unassigned::EarlyGateOutcome::TooFewPeaks,
-            );
+            let gate = unassigned::EarlyGateOutcome::TooFewPeaks;
+            return if collect {
+                unassigned::SpectrumOutcome::rejected_with_evidence(
+                    false,
+                    gate,
+                    unassigned::UnassignedEvidence::from_early_gate(gate),
+                )
+            } else {
+                unassigned::SpectrumOutcome::rejected(false, gate)
+            };
         }
         let precursor = match spec.precursors.first() {
             Some(p) if p.mz > 100.0 => p,
             _ => {
-                return unassigned::SpectrumOutcome::rejected(
-                    false,
-                    unassigned::EarlyGateOutcome::MissingPrecursor,
-                );
+                let gate = unassigned::EarlyGateOutcome::MissingPrecursor;
+                return if collect {
+                    unassigned::SpectrumOutcome::rejected_with_evidence(
+                        false,
+                        gate,
+                        unassigned::UnassignedEvidence::from_early_gate(gate),
+                    )
+                } else {
+                    unassigned::SpectrumOutcome::rejected(false, gate)
+                };
             }
         };
 
@@ -1556,10 +1585,16 @@ impl RustGlycoSearchEngine {
             peaks.push((mz, inten));
         }
         if base_intensity <= 0.0 {
-            return unassigned::SpectrumOutcome::rejected(
-                false,
-                unassigned::EarlyGateOutcome::ZeroBaseIntensity,
-            );
+            let gate = unassigned::EarlyGateOutcome::ZeroBaseIntensity;
+            return if collect {
+                unassigned::SpectrumOutcome::rejected_with_evidence(
+                    false,
+                    gate,
+                    unassigned::UnassignedEvidence::from_early_gate(gate),
+                )
+            } else {
+                unassigned::SpectrumOutcome::rejected(false, gate)
+            };
         }
         peaks.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 
@@ -1692,11 +1727,24 @@ impl RustGlycoSearchEngine {
             DissociationMode::TimsTofPasef => ox_count >= 1,
             _ => ox_count >= 2,
         };
+        let ion_trap_cutoff =
+            active_mode == DissociationMode::Cid && frag_tol_da_opt.is_some_and(|d| d >= 0.15);
         if self.params.oxonium_triage && !is_oxonium_positive {
-            return unassigned::SpectrumOutcome::rejected(
-                false,
-                unassigned::EarlyGateOutcome::OxoniumTriageFailed,
-            );
+            let gate = unassigned::EarlyGateOutcome::OxoniumTriageFailed;
+            return if collect {
+                unassigned::SpectrumOutcome::rejected_with_evidence(
+                    false,
+                    gate,
+                    unassigned::evidence_from_triage_fail(
+                        active_mode,
+                        ion_trap_cutoff,
+                        ox_count,
+                        ox_quiet_count,
+                    ),
+                )
+            } else {
+                unassigned::SpectrumOutcome::rejected(false, gate)
+            };
         }
 
         // Wide-tolerance CID grass suppression: keep top-6 peaks per 100 m/z bin so ±0.5 Da windows
@@ -1729,11 +1777,20 @@ impl RustGlycoSearchEngine {
         // In standalone o_linked mode on oxonium-diagnostic spectra, skip strongly GlcNAc-dominant
         // (N-linked) spectra so unclaimed N-glycopeptides do not flood the S/T target/decoy pool.
         if self.params.mode == GlycanMode::OLinked && ox_diag_mode && ox_iso_ratio_spec >= 3.0 {
-            return unassigned::SpectrumOutcome::rejected(
-                false,
-                unassigned::EarlyGateOutcome::OLinkedGlcNacDominantSkip,
-            );
+            let gate = unassigned::EarlyGateOutcome::OLinkedGlcNacDominantSkip;
+            return if collect {
+                unassigned::SpectrumOutcome::rejected_with_evidence(
+                    false,
+                    gate,
+                    unassigned::evidence_from_glcnac_skip(active_mode, ox_count),
+                )
+            } else {
+                unassigned::SpectrumOutcome::rejected(false, gate)
+            };
         }
+        let mut trace = collect.then(|| {
+            unassigned::SearchTrace::new(active_mode, ion_trap_cutoff, ox_count, ox_quiet_count)
+        });
 
         // Candidate charges: if precursor charge is annotated and >= 2, use it; otherwise test z=2,3,4
         let candidate_charges: &[u8] = match precursor.charge {
@@ -1903,6 +1960,9 @@ impl RustGlycoSearchEngine {
 
                 if !has_core_signal {
                     continue;
+                }
+                if let Some(ref mut tr) = trace {
+                    tr.observe_core_signal();
                 }
 
                 let o_pool: &[IndexedGlycoPeptide] = if o_bleed { &[] } else { &self.o_peptides };
@@ -2125,15 +2185,68 @@ impl RustGlycoSearchEngine {
                                     | DissociationMode::AiEtd
                             ) && cz_matched >= 2)
                         {
+                            if let Some(ref mut tr) = trace {
+                                let att = if self.params.mode == GlycanMode::OLinked {
+                                    unassigned::AttachmentClass::O
+                                } else {
+                                    unassigned::AttachmentClass::N
+                                };
+                                tr.observe_rejection(
+                                    unassigned::KillingGate::YCorePrefilter,
+                                    &pep.sequence,
+                                    glycan_str,
+                                    frag_score,
+                                    (neutral_mass - iso_shift) - (pep.mass + effective_glycan_mass),
+                                    att,
+                                    self.glycan_entries.get(glycan_idx).map(|e| e.glytoucan.as_str()),
+                                    matched_y > 0,
+                                    nl_matched_cid > 0,
+                                    false,
+                                    cz_matched > 0,
+                                    cz_matched,
+                                );
+                            }
                             continue;
                         }
                         if active_mode == DissociationMode::Cid && self.params.require_core_fragments {
                             let yv_cnt = y_votes.get(glycan_idx).map(|v| v.votes).unwrap_or(0);
                             if matched_y < 2 && yv_cnt < 2 && nl_matched_cid < 1 {
+                                if let Some(ref mut tr) = trace {
+                                    tr.observe_rejection(
+                                        unassigned::KillingGate::YCorePrefilter,
+                                        &pep.sequence,
+                                        glycan_str,
+                                        frag_score,
+                                        (neutral_mass - iso_shift) - (pep.mass + effective_glycan_mass),
+                                        unassigned::AttachmentClass::Unknown,
+                                        self.glycan_entries.get(glycan_idx).map(|e| e.glytoucan.as_str()),
+                                        matched_y > 0,
+                                        nl_matched_cid > 0,
+                                        false,
+                                        cz_matched > 0,
+                                        cz_matched,
+                                    );
+                                }
                                 continue;
                             }
                         }
                         if frag_score < self.params.min_fragment_score {
+                            if let Some(ref mut tr) = trace {
+                                tr.observe_rejection(
+                                    unassigned::KillingGate::MinFragmentScore,
+                                    &pep.sequence,
+                                    glycan_str,
+                                    frag_score,
+                                    (neutral_mass - iso_shift) - (pep.mass + effective_glycan_mass),
+                                    unassigned::AttachmentClass::Unknown,
+                                    self.glycan_entries.get(glycan_idx).map(|e| e.glytoucan.as_str()),
+                                    matched_y > 0,
+                                    nl_matched_cid > 0,
+                                    false,
+                                    cz_matched > 0,
+                                    cz_matched,
+                                );
+                            }
                             continue;
                         }
 
@@ -2166,6 +2279,22 @@ impl RustGlycoSearchEngine {
                             && !oxonium_supported_y
                             && active_mode != DissociationMode::Cid
                         {
+                            if let Some(ref mut tr) = trace {
+                                tr.observe_rejection(
+                                    unassigned::KillingGate::BackboneGate,
+                                    &pep.sequence,
+                                    glycan_str,
+                                    frag_score,
+                                    (neutral_mass - iso_shift) - (pep.mass + effective_glycan_mass),
+                                    unassigned::AttachmentClass::Unknown,
+                                    self.glycan_entries.get(glycan_idx).map(|e| e.glytoucan.as_str()),
+                                    matched_y > 0,
+                                    nl_matched_cid > 0,
+                                    by_matched > 0,
+                                    cz_matched > 0,
+                                    backbone_matched,
+                                );
+                            }
                             continue;
                         }
                         let seq_len = (pep.sequence.len().max(10)) as f64;
@@ -2263,6 +2392,22 @@ impl RustGlycoSearchEngine {
                             - sialic_loss_penalty;
 
                         if total_score < self.params.min_total_score {
+                            if let Some(ref mut tr) = trace {
+                                tr.observe_rejection(
+                                    unassigned::KillingGate::MinTotalScore,
+                                    &pep.sequence,
+                                    glycan_str,
+                                    total_score,
+                                    delta_da,
+                                    unassigned::AttachmentClass::Unknown,
+                                    self.glycan_entries.get(glycan_idx).map(|e| e.glytoucan.as_str()),
+                                    matched_y > 0,
+                                    nl_matched_cid > 0,
+                                    by_matched > 0,
+                                    cz_matched > 0,
+                                    backbone_matched,
+                                );
+                            }
                             continue;
                         }
 
@@ -2593,10 +2738,20 @@ impl RustGlycoSearchEngine {
 
         match best_psm {
             Some(psm) => unassigned::SpectrumOutcome::accepted(is_oxonium_positive, psm),
-            None => unassigned::SpectrumOutcome::rejected(
-                is_oxonium_positive,
-                unassigned::EarlyGateOutcome::CandidateExhausted,
-            ),
+            None => {
+                if let Some(tr) = trace {
+                    unassigned::SpectrumOutcome::rejected_with_evidence(
+                        is_oxonium_positive,
+                        unassigned::EarlyGateOutcome::CandidateExhausted,
+                        tr.finalize(),
+                    )
+                } else {
+                    unassigned::SpectrumOutcome::rejected(
+                        is_oxonium_positive,
+                        unassigned::EarlyGateOutcome::CandidateExhausted,
+                    )
+                }
+            }
         }
     }
 
@@ -3801,6 +3956,111 @@ mod tests {
             .expect("ETciD should match c/z + neutral-loss glycopeptide without oxonium ions");
         assert_eq!(psm.dissociation_mode, "etcid");
         assert_eq!(psm.peptide, "AANASK");
+    }
+
+    #[test]
+    fn test_t04_list_on_zero_feedback_and_captures_rejected_near_miss() {
+        let pep_seq = "AANASK";
+        let pep_mass =
+            pep_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
+        let glycan = GlycanComposition::new(5, 2, 0, 0);
+        let glycan_mass = glycan.monoisotopic_mass();
+        let precursor_mz = ((pep_mass + glycan_mass) / 2.0 + 1.00727646677) as f32;
+        let y0 = pep_mass + 1.00727646677;
+        let y1 = pep_mass + HEXNAC_MASS + 1.00727646677;
+        let b2 = (71.03711 + 71.03711) + 1.00727646677;
+        let b3 = (71.03711 + 71.03711 + 114.04293) + 1.00727646677;
+        let spec = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "scan=t04".to_string(),
+            file_id: 0,
+            scan_start_time: 5.0,
+            ion_injection_time: 1.0,
+            total_ion_current: 1000.0,
+            precursors: vec![crate::spectrum::Precursor {
+                mz: precursor_mz,
+                charge: Some(2),
+                intensity: Some(10000.0),
+                ..Default::default()
+            }],
+            masses: vec![
+                (138.0550 - 1.0072765) as f32,
+                (204.0867 - 1.0072765) as f32,
+                (366.1395 - 1.0072765) as f32,
+                (b2 - 1.0072765) as f32,
+                (b3 - 1.0072765) as f32,
+                (y0 - 1.0072765) as f32,
+                (y1 - 1.0072765) as f32,
+                700.0,
+            ],
+            intensities: vec![500.0, 1000.0, 500.0, 300.0, 300.0, 800.0, 900.0, 100.0],
+            charges: vec![1; 8],
+            mobilities: vec![],
+        };
+
+        let make_eng = |collect: bool, min_total_score: f64| RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::NLinked,
+                fragmentation_mode: DissociationMode::Hcd,
+                min_oxonium_intensity: 0.02,
+                require_core_fragments: true,
+                min_fragment_score: 5.0,
+                min_total_score,
+                oxonium_triage: true,
+                precursor_tol_ppm: 15.0,
+                fragment_tol_ppm: 25.0,
+                unassigned_spectra: collect,
+                ..Default::default()
+            },
+            glycans: vec![(
+                glycan,
+                glycan_mass,
+                "Hex(5)HexNAc(2)".to_string(),
+                "High-Mannose",
+                GlycanRole::Target,
+            )],
+            y_index: Default::default(),
+            glytoucan_map: Default::default(),
+            glycan_entries: Vec::new(),
+            glycan_linkages: Default::default(),
+            o_peptides: Default::default(),
+            multi_pairs: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
+            peptides: vec![IndexedGlycoPeptide {
+                mass: pep_mass,
+                sequence: pep_seq.to_string(),
+                proteins: "sp|P00001|TEST_HUMAN".to_string(),
+                decoy: false,
+                site_index: 2,
+            }],
+        };
+
+        // Accepted spectrum: list-on PSM is identical to list-off (zero feedback).
+        let off_acc = make_eng(false, 12.0).search_spectrum(&spec, "t.mgf");
+        let on_acc = make_eng(true, 12.0).search_spectrum(&spec, "t.mgf");
+        assert!(off_acc.evidence.is_none());
+        assert!(on_acc.evidence.is_none());
+        let p_off = off_acc.psm.expect("off PSM");
+        let p_on = on_acc.psm.expect("on PSM");
+        assert_eq!(p_off.peptide, p_on.peptide);
+        assert_eq!(p_off.glycan_composition, p_on.glycan_composition);
+        assert_eq!(p_off.score, p_on.score);
+        assert_eq!(p_off.delta_score, p_on.delta_score);
+        assert_eq!(p_off.glycan_score, p_on.glycan_score);
+        assert_eq!(p_off.peptide_score, p_on.peptide_score);
+        assert_eq!(p_off.frag_score, p_on.frag_score);
+
+        // Rejected spectrum: list-off has no evidence; list-on records named killing gate + near-miss.
+        let off_rej = make_eng(false, 99999.0).search_spectrum(&spec, "t.mgf");
+        let on_rej = make_eng(true, 99999.0).search_spectrum(&spec, "t.mgf");
+        assert!(off_rej.psm.is_none() && off_rej.evidence.is_none());
+        assert!(on_rej.psm.is_none());
+        let ev = on_rej.evidence.expect("list-on must capture evidence");
+        assert_eq!(ev.killing_gate, unassigned::KillingGate::MinTotalScore);
+        assert_eq!(ev.cause_code, unassigned::CauseCode::ScoreBelowThreshold);
+        let nm = ev.near_miss.expect("near-miss candidate recorded");
+        assert_eq!(nm.peptide.as_deref(), Some("AANASK"));
+        assert_eq!(nm.composition.as_deref(), Some("Hex(5)HexNAc(2)"));
     }
 
     #[test]

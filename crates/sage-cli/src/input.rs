@@ -319,6 +319,7 @@ impl From<GlycanOptions> for sage_core::glycan::GlycanSearchParameters {
             allow_neugc: value.allow_neugc.unwrap_or(default.allow_neugc),
             max_glycans: value.max_glycans.unwrap_or(default.max_glycans),
             include_unoccupied: value.include_unoccupied.unwrap_or(default.include_unoccupied),
+            unassigned_spectra: default.unassigned_spectra,
         };
         params.log_experimental_warnings();
         if params.min_oxonium_intensity > 0.10 {

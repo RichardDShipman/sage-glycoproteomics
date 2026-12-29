@@ -708,6 +708,20 @@ impl SpectrumOutcome {
         }
     }
 
+    /// Construct a rejected outcome carrying flag-gated `UnassignedEvidence`.
+    pub fn rejected_with_evidence(
+        is_oxonium_positive: bool,
+        gate: EarlyGateOutcome,
+        evidence: UnassignedEvidence,
+    ) -> Self {
+        Self {
+            is_oxonium_positive,
+            psm: None,
+            gate,
+            evidence: Some(evidence),
+        }
+    }
+
     /// Construct an accepted outcome carrying the winning glycopeptide PSM.
     pub fn accepted(is_oxonium_positive: bool, psm: GlycanPSMRecord) -> Self {
         Self {
@@ -716,6 +730,272 @@ impl SpectrumOutcome {
             gate: EarlyGateOutcome::Accepted,
             evidence: None,
         }
+    }
+}
+
+/// Lightweight per-spectrum evidence accumulator used solely when `unassigned_spectra == true`.
+/// All tier/cause classification logic lives here (never inside `glycan.rs`).
+#[derive(Clone, Debug)]
+pub struct SearchTrace {
+    mode: DissociationMode,
+    ion_trap_low_mass_cutoff: bool,
+    raw_oxonium: bool,
+    raw_y: bool,
+    raw_nl: bool,
+    raw_by: bool,
+    raw_cz: bool,
+    raw_prec_arith: bool,
+    saw_mass_match: bool,
+    saw_core_signal: bool,
+    best_rejected: Option<(KillingGate, NearMissCandidate, usize)>,
+}
+
+impl SearchTrace {
+    /// Initialize trace from oxonium triage counters computed at spectrum entry.
+    pub fn new(
+        mode: DissociationMode,
+        ion_trap_low_mass_cutoff: bool,
+        ox_count: usize,
+        ox_quiet_count: usize,
+    ) -> Self {
+        let raw_oxonium = match mode {
+            DissociationMode::Ethcd => ox_quiet_count >= 1,
+            DissociationMode::TimsTofPasef => ox_count >= 1,
+            _ => ox_count >= 2,
+        };
+        Self {
+            mode,
+            ion_trap_low_mass_cutoff,
+            raw_oxonium,
+            raw_y: false,
+            raw_nl: false,
+            raw_by: false,
+            raw_cz: false,
+            raw_prec_arith: false,
+            saw_mass_match: false,
+            saw_core_signal: false,
+            best_rejected: None,
+        }
+    }
+
+    pub fn observe_mass_match(&mut self) {
+        self.saw_mass_match = true;
+    }
+
+    pub fn observe_core_signal(&mut self) {
+        self.saw_core_signal = true;
+        self.raw_y = true;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn observe_rejection(
+        &mut self,
+        gate: KillingGate,
+        peptide: &str,
+        composition: &str,
+        score: f64,
+        delta_da: f64,
+        attachment: AttachmentClass,
+        glytoucan: Option<&str>,
+        has_y: bool,
+        has_nl: bool,
+        has_by: bool,
+        has_cz: bool,
+        backbone_matched: usize,
+    ) {
+        self.saw_mass_match = true;
+        self.raw_y |= has_y;
+        self.raw_nl |= has_nl;
+        self.raw_by |= has_by;
+        self.raw_cz |= has_cz;
+        self.raw_prec_arith = true;
+
+        let replace = match &self.best_rejected {
+            None => true,
+            Some((_, prev, _)) => score > prev.score.unwrap_or(f64::NEG_INFINITY),
+        };
+        if replace {
+            self.best_rejected = Some((
+                gate,
+                NearMissCandidate {
+                    peptide: Some(peptide.to_string()),
+                    composition: Some(composition.to_string()),
+                    score: Some((score * 100.0).round() / 100.0),
+                    delta_mass_da: Some((delta_da * 1e5).round() / 1e5),
+                    attachment_class: attachment,
+                    glytoucan_accession: glytoucan.filter(|s| !s.is_empty()).map(|s| s.to_string()),
+                },
+                backbone_matched,
+            ));
+        }
+    }
+
+    /// Collapse accumulated observations into a final `UnassignedEvidence` snapshot.
+    pub fn finalize(self) -> UnassignedEvidence {
+        let families = FragmentFamilies::resolve_for_regime(
+            self.mode,
+            self.ion_trap_low_mass_cutoff,
+            self.raw_oxonium,
+            self.raw_y,
+            self.raw_nl,
+            self.raw_by,
+            self.raw_cz,
+            self.raw_prec_arith,
+        );
+
+        let (killing_gate, near_miss, bb_matched) = match self.best_rejected {
+            Some((gate, nm, bb)) => (gate, Some(nm), bb),
+            None => {
+                let g = if self.saw_mass_match && !self.saw_core_signal {
+                    KillingGate::YCorePrefilter
+                } else {
+                    KillingGate::NoMassMatch
+                };
+                (g, None, 0)
+            }
+        };
+
+        let glycan_tier = if self.saw_mass_match && (self.raw_y || self.raw_nl) {
+            GlycanTier::G2
+        } else if self.raw_oxonium || self.raw_y || self.raw_nl {
+            GlycanTier::G1
+        } else {
+            GlycanTier::G0
+        };
+
+        let peptide_tier = if bb_matched >= 3 {
+            PeptideTier::P2
+        } else if bb_matched >= 1 || self.raw_by || self.raw_cz {
+            PeptideTier::P1
+        } else {
+            PeptideTier::P0
+        };
+
+        let cause_code = match killing_gate {
+            KillingGate::MinFragmentScore | KillingGate::MinTotalScore => {
+                CauseCode::ScoreBelowThreshold
+            }
+            KillingGate::BackboneGate | KillingGate::YCorePrefilter => {
+                CauseCode::PeptideNotInDatabase
+            }
+            KillingGate::FdrCut => CauseCode::FailedFdr,
+            KillingGate::NoMassMatch => {
+                if glycan_tier >= GlycanTier::G1 {
+                    CauseCode::PeptideNotInDatabase
+                } else {
+                    CauseCode::Unresolved
+                }
+            }
+            KillingGate::OxoniumTriage | KillingGate::OLinkedGlcNacDominant => {
+                CauseCode::GateFiltered
+            }
+            _ => CauseCode::Unresolved,
+        };
+
+        UnassignedEvidence {
+            gate: Some(EarlyGateOutcome::CandidateExhausted),
+            glycan_tier,
+            peptide_tier,
+            families,
+            composition_solved_by_arithmetic: false,
+            localization_only_ambiguous: false,
+            non_peptide_diagnostic_lines: 0,
+            non_peptide_attachment_hint: AttachmentClass::Unknown,
+            killing_gate,
+            cause_code,
+            near_miss,
+            ion_trap_low_mass_cutoff: self.ion_trap_low_mass_cutoff,
+        }
+    }
+}
+
+/// Pure evidence builder for spectra stopped at oxonium triage.
+pub fn evidence_from_triage_fail(
+    mode: DissociationMode,
+    ion_trap_low_mass_cutoff: bool,
+    ox_count: usize,
+    ox_quiet_count: usize,
+) -> UnassignedEvidence {
+    let raw_ox = ox_count > 0 || ox_quiet_count > 0;
+    let families = FragmentFamilies::resolve_for_regime(
+        mode,
+        ion_trap_low_mass_cutoff,
+        raw_ox,
+        false,
+        false,
+        false,
+        false,
+        false,
+    );
+    let blind = families.oxonium_b == SignalObservability::NotObservable && !raw_ox;
+    UnassignedEvidence {
+        gate: Some(EarlyGateOutcome::OxoniumTriageFailed),
+        glycan_tier: if raw_ox { GlycanTier::G1 } else { GlycanTier::G0 },
+        peptide_tier: PeptideTier::P0,
+        families,
+        killing_gate: KillingGate::OxoniumTriage,
+        cause_code: if blind {
+            CauseCode::RegimeBlindToDecidingIons
+        } else {
+            CauseCode::GateFiltered
+        },
+        ion_trap_low_mass_cutoff,
+        ..Default::default()
+    }
+}
+
+/// Pure evidence builder for spectra skipped by the O-linked GlcNAc-dominant filter.
+pub fn evidence_from_glcnac_skip(mode: DissociationMode, ox_count: usize) -> UnassignedEvidence {
+    let families =
+        FragmentFamilies::resolve_for_regime(mode, false, ox_count > 0, false, false, false, false, false);
+    UnassignedEvidence {
+        gate: Some(EarlyGateOutcome::OLinkedGlcNacDominantSkip),
+        glycan_tier: if ox_count > 0 { GlycanTier::G1 } else { GlycanTier::G0 },
+        peptide_tier: PeptideTier::P0,
+        families,
+        killing_gate: KillingGate::OLinkedGlcNacDominant,
+        cause_code: CauseCode::GateFiltered,
+        ..Default::default()
+    }
+}
+
+/// Pure evidence builder for target candidate PSMs rejected at the FDR q-value cut.
+pub fn evidence_from_fdr_rejection(
+    psm: &GlycanPSMRecord,
+    regime: DissociationMode,
+) -> UnassignedEvidence {
+    let families = FragmentFamilies::resolve_for_regime(
+        regime,
+        false,
+        psm.oxonium_count > 0,
+        psm.y_vote_count > 0 || psm.glycan_score > 0.0,
+        false,
+        psm.by_matched_fraction > 0.0,
+        psm.cz_matched_fraction > 0.0,
+        true,
+    );
+    let attachment = if matches!(psm.glycosite_pos.chars().next(), Some('S' | 'T')) {
+        AttachmentClass::O
+    } else {
+        AttachmentClass::N
+    };
+    UnassignedEvidence {
+        gate: Some(EarlyGateOutcome::Accepted),
+        glycan_tier: GlycanTier::G2,
+        peptide_tier: PeptideTier::P2,
+        families,
+        killing_gate: KillingGate::FdrCut,
+        cause_code: CauseCode::FailedFdr,
+        near_miss: Some(NearMissCandidate {
+            peptide: Some(psm.peptide.clone()),
+            composition: Some(psm.glycan_composition.clone()),
+            score: Some(psm.score),
+            delta_mass_da: Some(psm.delta_mass_da),
+            attachment_class: attachment,
+            glytoucan_accession: (!psm.glytoucan_accession.is_empty())
+                .then(|| psm.glytoucan_accession.clone()),
+        }),
+        ..Default::default()
     }
 }
 
@@ -1006,5 +1286,72 @@ mod tests {
         assert_eq!(fams.peptide_by, SignalObservability::Absent);
         assert_eq!(fams.peptide_cz, SignalObservability::Observed);
         assert_eq!(fams.neutral_losses, SignalObservability::Observed);
+    }
+
+    #[test]
+    fn test_evidence_from_fdr_rejection_classifies_both_partial_near_miss() {
+        let psm = GlycanPSMRecord {
+            scan: "s1".to_string(),
+            file: "a.mgf".to_string(),
+            rt_min: 1.0,
+            precursor_mz: 900.0,
+            charge: 2,
+            neutral_mass: 1800.0,
+            inverse_k0: 0.0,
+            ccs_angstrom2: 0.0,
+            peptide: "ANSTKR".to_string(),
+            proteins: "P1".to_string(),
+            glycan_composition: "Hex(5)HexNAc(2)".to_string(),
+            glycan_class: "High-Mannose".to_string(),
+            glycan_mass: 1216.4,
+            pep_mass: 583.6,
+            delta_mass_da: 0.001,
+            ppm_error: 0.5,
+            oxonium_count: 5,
+            peptide_score: 50.0,
+            glycan_score: 40.0,
+            decoy_glycan_score: 10.0,
+            frag_score: 90.0,
+            score: 110.0,
+            delta_score: 5.0,
+            discriminant_score: 1.2,
+            dissociation_mode: "hcd".to_string(),
+            fucosylation_isomer: "NonFucosylated".to_string(),
+            oxonium_isomer_ratio: 2.0,
+            hexnac_isomer: "GlcNAc_Dominant".to_string(),
+            glycosite_pos: "N2".to_string(),
+            localization_prob: 1.0,
+            localization_level: "Level1".to_string(),
+            ms1_intensity: 0.0,
+            is_decoy: false,
+            glycan_role: "target".to_string(),
+            q_value: 0.05,
+            glycan_q_value: 0.04,
+            y_vote_count: 2,
+            y_vote_intensity_fraction: 0.2,
+            monoisotope_offset: 0,
+            fragment_tol_used: "20.0ppm".to_string(),
+            sialic_loss_count: 0,
+            hypothesis_class: "closed".to_string(),
+            matched_fraction: 0.4,
+            by_matched_fraction: 0.4,
+            cz_matched_fraction: 0.0,
+            glytoucan_accession: "G00001AA".to_string(),
+            ms1_envelope_available: false,
+            ms1_envelope_cosine: 0.0,
+            glycan_count: 1,
+            site_glycan_assignments: "N2:Hex(5)HexNAc(2)".to_string(),
+            site_pair_localization_prob: 1.0,
+            site_pair_localization_level: "SingleSite".to_string(),
+            glycan_entry_id: Some(0),
+            definition_level: "composition".to_string(),
+        };
+        let ev = evidence_from_fdr_rejection(&psm, DissociationMode::Hcd);
+        assert_eq!(ev.killing_gate, KillingGate::FdrCut);
+        assert_eq!(ev.cause_code, CauseCode::FailedFdr);
+        assert_eq!(
+            classify(&ev, DissociationMode::Hcd),
+            Some(UnassignedCategory::BothPartialNearMiss)
+        );
     }
 }
