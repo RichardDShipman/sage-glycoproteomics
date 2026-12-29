@@ -83,6 +83,7 @@ impl LinkageClass {
 
 /// Structured configuration for custom or preset glycan libraries (§5.4).
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
 pub struct GlycanLibraryConfig {
     #[serde(default)]
     pub preset: Option<String>,

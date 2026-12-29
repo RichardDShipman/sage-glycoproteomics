@@ -62,6 +62,7 @@ pub struct Search {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 /// Input search parameters deserialized from JSON file
 pub struct Input {
     pub database: Builder,
@@ -100,6 +101,7 @@ pub struct Input {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct LfqOptions {
     pub peak_scoring: Option<sage_core::lfq::PeakScoringStrategy>,
     pub integration: Option<sage_core::lfq::IntegrationStrategy>,
@@ -150,6 +152,7 @@ impl From<LfqOptions> for LfqSettings {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct TmtOptions {
     pub level: Option<u8>,
     pub sn: Option<bool>,
@@ -181,6 +184,7 @@ impl Default for TmtSettings {
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct QuantOptions {
     pub tmt: Option<Isobaric>,
     #[serde(rename = "tmt_settings")]
@@ -213,6 +217,7 @@ impl From<QuantOptions> for QuantSettings {
 
 /// Optional intact glycopeptide search and diagnostic oxonium gating configuration.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct GlycanOptions {
     /// Target glycan linkage modality: "n_linked", "o_linked", or "both"
     pub mode: Option<sage_core::glycan::GlycanMode>,
@@ -429,7 +434,16 @@ impl Input {
     }
 
     pub fn load<S: AsRef<str>>(path: S) -> anyhow::Result<Self> {
-        sage_cloudpath::util::read_json(path).map_err(anyhow::Error::from)
+        let value: serde_json::Value = sage_cloudpath::util::read_json(path).map_err(anyhow::Error::from)?;
+        Self::from_json_value(value)
+    }
+
+    /// Validate unknown configuration keys across all nesting levels (including `database`
+    /// and `database.enzyme` without modifying upstream `sage_core::database::Builder`),
+    /// then deserialize strictly into `Input`.
+    pub fn from_json_value(value: serde_json::Value) -> anyhow::Result<Self> {
+        validate_unknown_keys(&value)?;
+        serde_json::from_value(value).map_err(anyhow::Error::from)
     }
 
     fn check_mass_tolerances(tolerance: &Tolerance) {
@@ -671,4 +685,242 @@ mod test {
 
         Ok(())
     }
+
+    fn minimal_valid_config() -> serde_json::Value {
+        serde_json::json!({
+            "database": {
+                "bucket_size": 8192,
+                "enzyme": {
+                    "missed_cleavages": 2,
+                    "min_len": 5,
+                    "max_len": 50,
+                    "cleave_at": "KR",
+                    "restrict": "P",
+                    "c_terminal": true
+                },
+                "peptide_min_mass": 500.0,
+                "peptide_max_mass": 5000.0,
+                "ion_kinds": ["b", "y"],
+                "min_ion_index": 2,
+                "static_mods": {"C": 57.021464},
+                "variable_mods": {"M": [15.994915]},
+                "max_variable_mods": 1,
+                "decoy_tag": "rev_",
+                "generate_decoys": true,
+                "fasta": "tests/Q99536.fasta"
+            },
+            "precursor_tol": {"ppm": [-10.0, 10.0]},
+            "fragment_tol": {"ppm": [-20.0, 20.0]},
+            "isotope_errors": [-1, 1],
+            "deisotope": true,
+            "mzml_paths": ["tests/LQSRPAAPPAPGPGQLTLR.mzML"],
+            "glycan": {
+                "mode": "both",
+                "fragmentation_mode": "hcd",
+                "library": "default",
+                "oxonium_triage": true,
+                "require_core_fragments": true,
+                "min_oxonium_intensity": 0.02,
+                "min_fragment_score": 5.0,
+                "min_total_score": 12.0,
+                "fdr_threshold": 0.01,
+                "max_glycans": 1,
+                "include_unoccupied": false
+            }
+        })
+    }
+
+    #[test]
+    fn test_unknown_top_level_key_errors_with_key_name() {
+        let mut cfg = minimal_valid_config();
+        cfg.as_object_mut()
+            .unwrap()
+            .insert("bogus_top_key".into(), serde_json::json!(true));
+        let err = Input::from_json_value(cfg).err().expect("must fail").to_string();
+        assert!(err.contains("bogus_top_key"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn test_unknown_glycan_ledger_key_errors_with_key_name() {
+        let mut cfg = minimal_valid_config();
+        cfg["glycan"]
+            .as_object_mut()
+            .unwrap()
+            .insert("unassigned_specta".into(), serde_json::json!(true));
+        let err = Input::from_json_value(cfg).err().expect("must fail").to_string();
+        assert!(err.contains("unassigned_specta"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn test_unknown_database_or_enzyme_key_errors_with_key_name() {
+        let mut cfg_db = minimal_valid_config();
+        cfg_db["database"]
+            .as_object_mut()
+            .unwrap()
+            .insert("decoy_prefix".into(), serde_json::json!("rev_"));
+        let err_db = Input::from_json_value(cfg_db).err().expect("must fail").to_string();
+        assert!(err_db.contains("database.decoy_prefix"), "unexpected error: {err_db}");
+
+        let mut cfg_enz = minimal_valid_config();
+        cfg_enz["database"]["enzyme"]
+            .as_object_mut()
+            .unwrap()
+            .insert("missed_cleavage".into(), serde_json::json!(2));
+        let err_enz = Input::from_json_value(cfg_enz).err().expect("must fail").to_string();
+        assert!(err_enz.contains("database.enzyme.missed_cleavage"), "unexpected error: {err_enz}");
+    }
+
+    #[test]
+    fn test_valid_hgi_config_deserializes_cleanly() {
+        let cfg = minimal_valid_config();
+        let parsed = Input::from_json_value(cfg).expect("valid config must deserialize");
+        assert!(parsed.glycan.is_some());
+    }
+}
+
+fn check_allowed_keys(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    prefix: &str,
+    allowed: &[&str],
+) -> anyhow::Result<()> {
+    for key in obj.keys() {
+        if !allowed.contains(&key.as_str()) {
+            let full = if prefix.is_empty() {
+                key.clone()
+            } else {
+                format!("{prefix}.{key}")
+            };
+            anyhow::bail!("Unknown configuration key '{full}'");
+        }
+    }
+    Ok(())
+}
+
+/// Fail loud on any unrecognized configuration key at every nesting level.
+fn validate_unknown_keys(value: &serde_json::Value) -> anyhow::Result<()> {
+    let Some(root) = value.as_object() else {
+        return Ok(());
+    };
+    const TOP_KEYS: &[&str] = &[
+        "database",
+        "precursor_tol",
+        "fragment_tol",
+        "report_psms",
+        "chimera",
+        "wide_window",
+        "min_peaks",
+        "max_peaks",
+        "max_fragment_charge",
+        "min_matched_peaks",
+        "precursor_charge",
+        "override_precursor_charge",
+        "isotope_errors",
+        "deisotope",
+        "quant",
+        "predict_rt",
+        "output_directory",
+        "mzml_paths",
+        "bruker_config",
+        "protein_grouping",
+        "protein_grouping_peptide_fdr",
+        "annotate_matches",
+        "write_pin",
+        "write_report",
+        "score_type",
+        "glycan",
+        "contaminant_fasta",
+        "contaminant_tag",
+        "write_matched_ions",
+    ];
+    check_allowed_keys(root, "", TOP_KEYS)?;
+
+    if let Some(db) = root.get("database").and_then(|v| v.as_object()) {
+        const DB_KEYS: &[&str] = &[
+            "bucket_size",
+            "enzyme",
+            "peptide_min_mass",
+            "peptide_max_mass",
+            "ion_kinds",
+            "min_ion_index",
+            "static_mods",
+            "variable_mods",
+            "max_variable_mods",
+            "max_combinations",
+            "decoy_tag",
+            "generate_decoys",
+            "fasta",
+            "prefilter_chunk_size",
+            "prefilter",
+            "prefilter_low_memory",
+        ];
+        check_allowed_keys(db, "database", DB_KEYS)?;
+        if let Some(enz) = db.get("enzyme").and_then(|v| v.as_object()) {
+            const ENZ_KEYS: &[&str] = &[
+                "missed_cleavages",
+                "min_len",
+                "max_len",
+                "cleave_at",
+                "restrict",
+                "c_terminal",
+                "semi_enzymatic",
+            ];
+            check_allowed_keys(enz, "database.enzyme", ENZ_KEYS)?;
+        }
+    }
+
+    if let Some(quant) = root.get("quant").and_then(|v| v.as_object()) {
+        check_allowed_keys(quant, "quant", &["tmt", "tmt_settings", "lfq", "lfq_settings"])?;
+        if let Some(tmt) = quant.get("tmt_settings").and_then(|v| v.as_object()) {
+            check_allowed_keys(tmt, "quant.tmt_settings", &["level", "sn"])?;
+        }
+        if let Some(lfq) = quant.get("lfq_settings").and_then(|v| v.as_object()) {
+            check_allowed_keys(
+                lfq,
+                "quant.lfq_settings",
+                &[
+                    "peak_scoring",
+                    "integration",
+                    "spectral_angle",
+                    "ppm_tolerance",
+                    "mobility_pct_tolerance",
+                    "combine_charge_states",
+                    "peptide_q_value",
+                ],
+            )?;
+        }
+    }
+
+    if let Some(gly) = root.get("glycan").and_then(|v| v.as_object()) {
+        const GLY_KEYS: &[&str] = &[
+            "mode",
+            "fragmentation_mode",
+            "min_oxonium_intensity",
+            "require_core_fragments",
+            "min_fragment_score",
+            "min_total_score",
+            "oxonium_triage",
+            "fdr_threshold",
+            "tolerance_1_k0",
+            "library",
+            "database",
+            "glycan_database",
+            "glycan_library",
+            "allow_sialic_loss",
+            "allow_truncated_n_core",
+            "open_delta_search",
+            "open_delta_window_da",
+            "allow_neugc",
+            "max_glycans",
+            "include_unoccupied",
+        ];
+        check_allowed_keys(gly, "glycan", GLY_KEYS)?;
+        if let Some(lib) = gly.get("glycan_library").and_then(|v| v.as_object()) {
+            check_allowed_keys(
+                lib,
+                "glycan.glycan_library",
+                &["preset", "path", "sha256", "include_entrapment"],
+            )?;
+        }
+    }
+    Ok(())
 }

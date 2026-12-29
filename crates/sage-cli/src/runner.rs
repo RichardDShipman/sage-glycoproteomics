@@ -2775,6 +2775,18 @@ impl Runner {
                 "glycan_library_warnings".to_string(),
                 serde_json::json!(library_report.warnings),
             );
+            obj.insert(
+                "effective_config".to_string(),
+                serde_json::json!({
+                    "precursor_tol": self.parameters.precursor_tol,
+                    "fragment_tol": self.parameters.fragment_tol,
+                    "isotope_errors": self.parameters.isotope_errors,
+                    "deisotope": self.parameters.deisotope,
+                    "write_matched_ions": self.parameters.write_matched_ions,
+                    "contaminant_fasta": self.parameters.contaminant_fasta,
+                    "glycan": glycan_params,
+                }),
+            );
         }
 
         let bytes = serde_json::to_vec_pretty(&meta)?;

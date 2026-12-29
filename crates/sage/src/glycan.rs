@@ -50,6 +50,7 @@ impl Default for GlycanMode {
 /// Comprehensive parameters governing intact glycoproteomics search,
 /// diagnostic oxonium ion spectral triage, and core peptide fragment validation.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct GlycanSearchParameters {
     /// Glycopeptide search modality (N-linked, O-linked, or Both)
     pub mode: GlycanMode,
