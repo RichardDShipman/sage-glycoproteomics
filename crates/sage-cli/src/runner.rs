@@ -2044,6 +2044,9 @@ impl Runner {
         let mut all_open_psms: Vec<sage_core::glycan::GlycanPSMRecord> = Vec::new();
         let mut candidate_ions: HashMap<(String, String), Vec<sage_core::glycan::MatchedIonRow>> = HashMap::new();
         let mut unoccupied_features: Vec<Feature> = Vec::new();
+        let collect_unassigned = glycan_params.unassigned_spectra;
+        let mut unassigned_non_psm: Vec<super::unassigned_writer::UnassignedRecordInput> = Vec::new();
+        let mut psm_scan_regimes: HashMap<(String, String), sage_core::glycan::DissociationMode> = HashMap::new();
 
         let unoccupied_scorer = if glycan_params.include_unoccupied && !self.database.fragments.is_empty() {
             Some(Scorer {
@@ -2082,6 +2085,7 @@ impl Runner {
                 Option<sage_core::glycan::GlycanPSMRecord>,
                 Vec<sage_core::glycan::MatchedIonRow>,
                 Vec<Feature>,
+                Option<super::unassigned_writer::UnassignedRecordInput>,
             )> = msn_spectra
                 .par_iter()
                 .map(|spec| {
@@ -2104,7 +2108,22 @@ impl Runner {
                         None
                     };
                     let outcome = glyco_engine.search_spectrum_with_ms1(spec, fname, ms1_env_opt);
-                    let (is_ox, psm_opt) = (outcome.is_oxonium_positive, outcome.psm);
+                    let (is_ox, psm_opt, ev_opt) = (
+                        outcome.is_oxonium_positive,
+                        outcome.psm,
+                        outcome.evidence,
+                    );
+                    let un_rec = if collect_unassigned && spec.level == 2 && psm_opt.is_none() {
+                        Some(super::unassigned_writer::UnassignedRecordInput {
+                            file: fname.to_string(),
+                            scan: spec.id.clone(),
+                            regime: glycan_params.fragmentation_mode,
+                            is_identified: false,
+                            evidence: ev_opt,
+                        })
+                    } else {
+                        None
+                    };
                     let ions = if write_ions {
                         if let Some(ref psm) = psm_opt {
                             if !psm.is_decoy {
@@ -2158,11 +2177,14 @@ impl Runner {
                     } else {
                         Vec::new()
                     };
-                    (is_ox, psm_opt, open_opt, ions, unocc_feats)
+                    (is_ox, psm_opt, open_opt, ions, unocc_feats, un_rec)
                 })
                 .collect();
 
-            for (is_ox, psm_opt, open_opt, ions, unocc_feats) in chunk_results {
+            for (is_ox, psm_opt, open_opt, ions, unocc_feats, un_rec) in chunk_results {
+                if let Some(rec) = un_rec {
+                    unassigned_non_psm.push(rec);
+                }
                 if !unocc_feats.is_empty() {
                     unoccupied_features.extend(unocc_feats);
                 }
@@ -2213,6 +2235,13 @@ impl Runner {
                         };
                         psm.ms1_intensity = (xic_area * 10.0).round() / 10.0;
                     }
+                    if collect_unassigned {
+                        if let Some(mode) =
+                            sage_core::glycan::DissociationMode::from_str_mode(&psm.dissociation_mode)
+                        {
+                            psm_scan_regimes.insert((psm.file.clone(), psm.scan.clone()), mode);
+                        }
+                    }
                     all_psms.push(psm);
                 }
             }
@@ -2234,10 +2263,45 @@ impl Runner {
 
         // Retain target PSMs passing configured joint 2D FDR (peptide q_value AND glycan_q_value)
         let fdr_gate = glycan_params.fdr_threshold;
-        let mut target_psms: Vec<sage_core::glycan::GlycanPSMRecord> = all_psms
-            .into_iter()
-            .filter(|p| !p.is_decoy && p.q_value <= fdr_gate && p.glycan_q_value <= fdr_gate)
-            .collect();
+        let mut target_psms: Vec<sage_core::glycan::GlycanPSMRecord> = Vec::new();
+        for p in all_psms {
+            let passes = !p.is_decoy && p.q_value <= fdr_gate && p.glycan_q_value <= fdr_gate;
+            if collect_unassigned {
+                let mode = psm_scan_regimes
+                    .get(&(p.file.clone(), p.scan.clone()))
+                    .copied()
+                    .unwrap_or(glycan_params.fragmentation_mode);
+                if passes {
+                    unassigned_non_psm.push(super::unassigned_writer::UnassignedRecordInput {
+                        file: p.file.clone(),
+                        scan: p.scan.clone(),
+                        regime: mode,
+                        is_identified: true,
+                        evidence: None,
+                    });
+                } else if !p.is_decoy {
+                    let ev = sage_core::glycan::unassigned::evidence_from_fdr_rejection(&p, mode);
+                    unassigned_non_psm.push(super::unassigned_writer::UnassignedRecordInput {
+                        file: p.file.clone(),
+                        scan: p.scan.clone(),
+                        regime: mode,
+                        is_identified: false,
+                        evidence: Some(ev),
+                    });
+                } else {
+                    unassigned_non_psm.push(super::unassigned_writer::UnassignedRecordInput {
+                        file: p.file.clone(),
+                        scan: p.scan.clone(),
+                        regime: mode,
+                        is_identified: false,
+                        evidence: None,
+                    });
+                }
+            }
+            if passes {
+                target_psms.push(p);
+            }
+        }
         if !all_open_psms.is_empty() {
             let open_rep = sage_core::glycan::open_search::compute_open_q_values(&mut all_open_psms);
             info!(
@@ -2297,6 +2361,29 @@ impl Runner {
             self.parameters.output_paths.push(occ_csv_path);
         }
 
+        let mut output_layers_emitted: Vec<String> = vec!["glycopeptides".to_string()];
+        if self.parameters.write_matched_ions {
+            output_layers_emitted.push("matched_ions".to_string());
+        }
+        if glycan_params.include_unoccupied {
+            output_layers_emitted.push("unoccupied_peptides".to_string());
+        }
+        if collect_unassigned {
+            let min_tier = sage_core::glycan::unassigned::GlycanTier::parse_str(
+                &glycan_params.unassigned_min_tier,
+            )
+            .unwrap_or(sage_core::glycan::unassigned::GlycanTier::G1);
+            let (u_tsv, u_sum, _) = super::unassigned_writer::write_unassigned_outputs(
+                &self.parameters.output_directory,
+                min_tier,
+                glycan_params.unassigned_decoy_control,
+                unassigned_non_psm,
+            )?;
+            self.parameters.output_paths.push(u_tsv);
+            self.parameters.output_paths.push(u_sum);
+            output_layers_emitted.push("unassigned_spectra".to_string());
+        }
+
         let glycan_target_count = glyco_engine
             .glycans
             .iter()
@@ -2318,6 +2405,7 @@ impl Runner {
             &glyco_engine.library_report,
             &fdr_audit,
             &glycan_mode_warnings,
+            &output_layers_emitted,
         )?;
         self.parameters.output_paths.push(meta_path);
 
@@ -2728,6 +2816,7 @@ impl Runner {
         library_report: &sage_core::glycan::library::LibraryLoadReport,
         fdr_audit: &sage_core::glycan::fdr::FdrAuditReport,
         glycan_mode_warnings: &[String],
+        output_layers_emitted: &[String],
     ) -> anyhow::Result<Url> {
         let path = self.make_path("run_metadata.json");
         let uniq_peptides: HashSet<&str> = psms.iter().map(|p| p.peptide.as_str()).collect();
@@ -2921,6 +3010,10 @@ impl Runner {
                     "glycan_mode_warnings": glycan_mode_warnings,
                     "telemetry_enabled": self.telemetry_enabled,
                 }),
+            );
+            obj.insert(
+                "output_layers_emitted".to_string(),
+                serde_json::json!(output_layers_emitted),
             );
         }
 

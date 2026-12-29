@@ -150,6 +150,20 @@ fn main() -> anyhow::Result<()> {
                 .help("Disable base Sage unoccupied-peptide search and site_occupancy_summary.csv (already off by default in --glycan mode)"),
         )
         .arg(
+            Arg::new("unassigned-spectra")
+                .long("unassigned-spectra")
+                .action(clap::ArgAction::SetTrue)
+                .conflicts_with("no-unassigned-spectra")
+                .help("[EXPERIMENTAL] Emit unassigned_spectra.tsv and unassigned_summary.json (default: off; requires --glycan)"),
+        )
+        .arg(
+            Arg::new("no-unassigned-spectra")
+                .long("no-unassigned-spectra")
+                .action(clap::ArgAction::SetTrue)
+                .conflicts_with("unassigned-spectra")
+                .help("Disable unassigned spectra list output (default)"),
+        )
+        .arg(
             Arg::new("disable-telemetry")
                 .long("disable-telemetry-i-dont-want-to-improve-sage")
                 .action(clap::ArgAction::SetFalse)

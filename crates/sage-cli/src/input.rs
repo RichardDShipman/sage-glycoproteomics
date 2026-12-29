@@ -265,6 +265,15 @@ pub struct GlycanOptions {
     /// [EXPERIMENTAL] Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: false)
     #[serde(default)]
     pub include_unoccupied: Option<bool>,
+    /// [EXPERIMENTAL] Emit unassigned_spectra.tsv and unassigned_summary.json (default: false)
+    #[serde(default)]
+    pub unassigned_spectra: Option<bool>,
+    /// Minimum glycan tier emitted in unassigned_spectra.tsv (default: "G1")
+    #[serde(default)]
+    pub unassigned_min_tier: Option<String>,
+    /// Enable decoy/null control for unassigned spectra false-evidence rate (default: true)
+    #[serde(default)]
+    pub unassigned_decoy_control: Option<bool>,
 }
 
 impl Default for GlycanOptions {
@@ -289,6 +298,9 @@ impl Default for GlycanOptions {
             allow_neugc: Some(true),
             max_glycans: Some(1),
             include_unoccupied: Some(false),
+            unassigned_spectra: Some(false),
+            unassigned_min_tier: Some("G1".to_string()),
+            unassigned_decoy_control: Some(true),
         }
     }
 }
@@ -319,7 +331,11 @@ impl From<GlycanOptions> for sage_core::glycan::GlycanSearchParameters {
             allow_neugc: value.allow_neugc.unwrap_or(default.allow_neugc),
             max_glycans: value.max_glycans.unwrap_or(default.max_glycans),
             include_unoccupied: value.include_unoccupied.unwrap_or(default.include_unoccupied),
-            unassigned_spectra: default.unassigned_spectra,
+            unassigned_spectra: value.unassigned_spectra.unwrap_or(default.unassigned_spectra),
+            unassigned_min_tier: value.unassigned_min_tier.unwrap_or(default.unassigned_min_tier),
+            unassigned_decoy_control: value
+                .unassigned_decoy_control
+                .unwrap_or(default.unassigned_decoy_control),
         };
         params.log_experimental_warnings();
         if params.min_oxonium_intensity > 0.10 {
@@ -417,6 +433,23 @@ impl Input {
         if let Some(true) = matches.get_one::<bool>("no-include-unoccupied").copied() {
             let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
             gly.include_unoccupied = Some(false);
+        }
+
+        let cli_unassigned_on = matches
+            .get_one::<bool>("unassigned-spectra")
+            .copied()
+            .unwrap_or(false);
+        let cli_unassigned_off = matches
+            .get_one::<bool>("no-unassigned-spectra")
+            .copied()
+            .unwrap_or(false);
+        if cli_unassigned_on || cli_unassigned_off {
+            let Some(ref mut gly) = input.glycan else {
+                anyhow::bail!(
+                    "--unassigned-spectra / --no-unassigned-spectra requires --glycan mode or a `glycan` config section"
+                );
+            };
+            gly.unassigned_spectra = Some(cli_unassigned_on);
         }
 
         // avoid to later panic if these parameters are not set (but doesn't check if files exist)
@@ -844,6 +877,20 @@ mod test {
         let mut cfg4 = minimal_valid_config();
         cfg4["glycan"]["open_delta_window_da"] = serde_json::json!(-10.0);
         assert!(Input::from_json_value(cfg4).unwrap().build().is_err());
+
+        let mut cfg5 = minimal_valid_config();
+        cfg5["glycan"]["unassigned_min_tier"] = serde_json::json!("G9");
+        assert!(Input::from_json_value(cfg5).unwrap().build().is_err());
+    }
+
+    #[test]
+    fn test_unassigned_spectra_defaults_and_min_tier_g1() {
+        let cfg = minimal_valid_config();
+        let search = Input::from_json_value(cfg).unwrap().build().unwrap();
+        let gp = search.glycan.unwrap();
+        assert!(!gp.unassigned_spectra);
+        assert_eq!(gp.unassigned_min_tier, "G1");
+        assert!(gp.unassigned_decoy_control);
     }
 
     #[test]
@@ -968,6 +1015,10 @@ pub fn validate_glycan_options(g: &GlycanOptions) -> anyhow::Result<()> {
             ts.is_finite() && ts >= 0.0,
             "glycan.min_total_score must be finite and >= 0.0, got {ts}"
         );
+    }
+    if let Some(ref tier) = g.unassigned_min_tier {
+        sage_core::glycan::unassigned::GlycanTier::parse_str(tier)
+            .map_err(|e| anyhow::anyhow!("glycan.unassigned_min_tier: {e}"))?;
     }
     Ok(())
 }
@@ -1106,6 +1157,9 @@ fn validate_unknown_keys(value: &serde_json::Value) -> anyhow::Result<()> {
             "allow_neugc",
             "max_glycans",
             "include_unoccupied",
+            "unassigned_spectra",
+            "unassigned_min_tier",
+            "unassigned_decoy_control",
         ];
         check_allowed_keys(gly, "glycan", GLY_KEYS)?;
         if let Some(lib) = gly.get("glycan_library").and_then(|v| v.as_object()) {
