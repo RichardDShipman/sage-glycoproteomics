@@ -33,6 +33,7 @@ pub struct Runner {
     /// Total MS2 spectra searched (summed over all chunks), reported in telemetry
     spectra_searched: AtomicUsize,
     preflight_estimate: Option<sage_core::glycan::preflight::PreflightEstimate>,
+    unsupported_mod_warnings: Vec<String>,
     telemetry_enabled: bool,
 }
 
@@ -164,6 +165,17 @@ impl Runner {
         }
 
         // Pre-flight digestion & memory budget check prior to allocating peptide/fragment arrays (T11)
+        let unsupported_mod_warnings = if parameters.glycan.is_some() {
+            let warns = sage_core::glycan::preflight::check_unsupported_glycan_modifications(
+                &parameters.database,
+            );
+            for w in &warns {
+                log::warn!("{w}");
+            }
+            warns
+        } else {
+            Vec::new()
+        };
         let preflight_estimate = if let Some(ref g) = parameters.glycan {
             use sysinfo::SystemExt;
             let budget_mb = std::env::var("SAGE_GLYCO_MEMORY_BUDGET_MB")
@@ -249,6 +261,7 @@ impl Runner {
                             start,
                             spectra_searched: AtomicUsize::new(0),
                             preflight_estimate: None,
+                            unsupported_mod_warnings: Vec::new(),
                             telemetry_enabled: false,
                         };
                         let peptides = mini_runner.prefilter_peptides(parallel, fasta);
@@ -283,6 +296,7 @@ impl Runner {
             start,
             spectra_searched: AtomicUsize::new(0),
             preflight_estimate,
+            unsupported_mod_warnings,
             telemetry_enabled: true,
         })
     }
@@ -2880,6 +2894,10 @@ impl Runner {
             if let Some(ref pf) = self.preflight_estimate {
                 obj.insert("preflight_estimate".to_string(), serde_json::json!(pf));
             }
+            obj.insert(
+                "unsupported_modification_warnings".to_string(),
+                serde_json::json!(self.unsupported_mod_warnings),
+            );
             let peak_rss_mb = {
                 use sysinfo::{PidExt, ProcessExt, SystemExt};
                 let pid = sysinfo::Pid::from_u32(std::process::id());

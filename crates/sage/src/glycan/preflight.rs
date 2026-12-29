@@ -232,6 +232,35 @@ pub fn estimate_search_budget(
     }
 }
 
+/// Warn about static/variable modifications not propagated by glycan fragment ion generators (`T20`).
+/// Glycan backbone/c/z/localization generators currently propagate only static CAM-Cys (+57.0215 Da)
+/// and variable Met-Ox (+15.9949 Da).
+pub fn check_unsupported_glycan_modifications(db_params: &Parameters) -> Vec<String> {
+    use crate::modification::ModificationSpecificity;
+    let mut warnings = Vec::new();
+    for (spec, id) in &db_params.modifications.static_mods {
+        let mass = db_params.modifications.registry.mass(Some(*id)) as f64;
+        let is_cam_cys =
+            matches!(spec, ModificationSpecificity::Residue(b'C')) && (mass - 57.021464).abs() <= 0.02;
+        if !is_cam_cys {
+            warnings.push(format!(
+                "Unsupported static modification '{spec}' ({mass:+.4} Da) in glycan mode: fragment ion generators only propagate static CAM-Cys (+57.0215 Da)."
+            ));
+        }
+    }
+    for (spec, id, _limit) in &db_params.modifications.variable_mods {
+        let mass = db_params.modifications.registry.mass(Some(*id)) as f64;
+        let is_met_ox =
+            matches!(spec, ModificationSpecificity::Residue(b'M')) && (mass - 15.994915).abs() <= 0.02;
+        if !is_met_ox {
+            warnings.push(format!(
+                "Unsupported variable modification '{spec}' ({mass:+.4} Da) in glycan mode: fragment ion generators only propagate variable Met-Ox (+15.9949 Da)."
+            ));
+        }
+    }
+    warnings
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,5 +348,28 @@ mod tests {
         let reason = est_both.reason.expect("must explain both-mode split");
         assert!(reason.contains("n_linked") && reason.contains("o_linked"), "{reason}");
         assert!(est_n.estimated_peak_rss_mb < est_both.estimated_peak_rss_mb);
+    }
+
+    #[test]
+    fn test_check_unsupported_glycan_modifications() {
+        let ok_db = make_db_params(false, 2);
+        assert!(check_unsupported_glycan_modifications(&ok_db).is_empty());
+
+        let bad_builder: Builder = serde_json::from_value(serde_json::json!({
+            "static_mods": {"C": 57.021464},
+            "variable_mods": {
+                "M": [15.994915],
+                "S": [79.966331],
+                "^": [42.010565]
+            },
+            "max_variable_mods": 2,
+            "fasta": "test.fasta"
+        }))
+        .unwrap();
+        let bad_db = bad_builder.make_parameters().unwrap();
+        let warns = check_unsupported_glycan_modifications(&bad_db);
+        assert_eq!(warns.len(), 2, "{warns:?}");
+        assert!(warns.iter().any(|w| w.contains("'S'")));
+        assert!(warns.iter().any(|w| w.contains("'^'")));
     }
 }

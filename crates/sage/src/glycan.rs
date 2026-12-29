@@ -710,6 +710,23 @@ pub struct IndexedGlycoPeptide {
     pub proteins: String,
     pub decoy: bool,
     pub site_index: usize,
+    pub is_junction_sequon: bool,
+}
+
+/// Merge semicolon-delimited protein accessions deterministically without losing shared mappings (`T20`).
+pub(crate) fn merge_protein_lists(target: &mut String, extra: &str) {
+    let set: std::collections::BTreeSet<String> = target
+        .split(';')
+        .chain(extra.split(';'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+    if set.is_empty() {
+        return;
+    }
+    let merged: Vec<String> = set.into_iter().collect();
+    *target = merged.join(";");
 }
 
 /// Complete Intact Glycopeptide Peptide-Spectrum Match (PSM) record produced by the Rust engine.
@@ -977,8 +994,9 @@ impl RustGlycoSearchEngine {
 
             if params.mode == GlycanMode::Both {
                 if n_valid {
+                    let is_junction = cterm_n_valid && !has_consensus_sequon(&seq);
                     let mut site_index = Self::find_glycosylation_site(&seq, GlycanMode::NLinked);
-                    if cterm_n_valid && !has_consensus_sequon(&seq) && seq.len() >= 2 {
+                    if is_junction && seq.len() >= 2 {
                         site_index = if pep.decoy { 1 } else { seq.len() - 2 };
                     }
                     peptides.push(IndexedGlycoPeptide {
@@ -987,6 +1005,7 @@ impl RustGlycoSearchEngine {
                         proteins: proteins.clone(),
                         decoy: pep.decoy,
                         site_index,
+                        is_junction_sequon: is_junction,
                     });
                 }
                 if o_valid {
@@ -997,11 +1016,15 @@ impl RustGlycoSearchEngine {
                         proteins,
                         decoy: pep.decoy,
                         site_index,
+                        is_junction_sequon: false,
                     });
                 }
             } else {
+                let is_junction = params.mode != GlycanMode::OLinked
+                    && cterm_n_valid
+                    && !has_consensus_sequon(&seq);
                 let mut site_index = Self::find_glycosylation_site(&seq, params.mode);
-                if cterm_n_valid && !has_consensus_sequon(&seq) && seq.len() >= 2 {
+                if is_junction && seq.len() >= 2 {
                     site_index = if pep.decoy { 1 } else { seq.len() - 2 };
                 }
                 peptides.push(IndexedGlycoPeptide {
@@ -1010,6 +1033,7 @@ impl RustGlycoSearchEngine {
                     proteins,
                     decoy: pep.decoy,
                     site_index,
+                    is_junction_sequon: is_junction,
                 });
             }
         }
@@ -1022,7 +1046,17 @@ impl RustGlycoSearchEngine {
                     .then_with(|| a.sequence.cmp(&b.sequence))
             });
             v.dedup_by(|a, b| {
-                a.decoy == b.decoy && a.sequence == b.sequence && (a.mass - b.mass).abs() < 1e-4
+                if a.decoy == b.decoy
+                    && a.sequence == b.sequence
+                    && (a.mass - b.mass).abs() < 1e-4
+                {
+                    // `dedup_by` drops `a` and retains `b`; preserve all shared protein mappings.
+                    merge_protein_lists(&mut b.proteins, &a.proteins);
+                    b.is_junction_sequon &= a.is_junction_sequon;
+                    true
+                } else {
+                    false
+                }
             });
         };
         sort_dedup(&mut peptides);
@@ -2495,6 +2529,13 @@ impl RustGlycoSearchEngine {
                                     pep.site_index,
                                     1,
                                 );
+                            let (localization_prob, localization_level) = if pep.decoy {
+                                (0.0, "Decoy".to_string())
+                            } else if pep.is_junction_sequon && pool_tag == library::LinkageClass::N {
+                                (0.0, "JunctionUnlocalized".to_string())
+                            } else {
+                                (localization_prob, localization_level)
+                            };
 
                             let (oxonium_isomer_ratio, hexnac_isomer_lbl) =
                                 (ox_iso_ratio_spec, ox_iso_lbl_spec);
@@ -3332,6 +3373,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 2,
+                is_junction_sequon: false,
             }],
         };
 
@@ -3456,6 +3498,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 2,
+                is_junction_sequon: false,
             }],
             o_peptides: Default::default(),
             y_index: Default::default(),
@@ -3650,6 +3693,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 2,
+                is_junction_sequon: false,
             }],
         };
         let y0 = pep_mass + 1.00727646677;
@@ -3762,6 +3806,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 2,
+                is_junction_sequon: false,
             }],
         };
 
@@ -3841,6 +3886,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 2,
+                is_junction_sequon: false,
             }],
         };
 
@@ -4026,6 +4072,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 2,
+                is_junction_sequon: false,
             }],
         };
 
@@ -4111,6 +4158,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 2,
+                is_junction_sequon: false,
             }],
         };
 
@@ -4211,6 +4259,7 @@ mod tests {
                 proteins: "sp|P00001|TEST_HUMAN".to_string(),
                 decoy: false,
                 site_index: 4,
+                is_junction_sequon: false,
             }],
             y_index: Default::default(),
             glytoucan_map: Default::default(),
@@ -4226,6 +4275,95 @@ mod tests {
             "O-pool PSM bled onto N sequon: {}",
             psm.glycosite_pos
         );
+    }
+
+    #[test]
+    fn test_t20_merge_protein_lists_and_decoy_junction_labels() {
+        let mut p = "P3;P1".to_string();
+        merge_protein_lists(&mut p, "P2;P1;");
+        assert_eq!(p, "P1;P2;P3");
+
+        let pep_seq = "AANASK";
+        let pep_mass =
+            pep_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
+        let glycan = GlycanComposition::new(5, 2, 0, 0);
+        let glycan_mass = glycan.monoisotopic_mass();
+        let precursor_mz = ((pep_mass + glycan_mass) / 2.0 + 1.00727646677) as f32;
+        let y0 = pep_mass + 1.00727646677;
+        let y1 = pep_mass + HEXNAC_MASS + 1.00727646677;
+        let b3 = (71.03711 + 71.03711 + 114.04293) + 1.00727646677;
+        let spec = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "scan=t20".to_string(),
+            file_id: 0,
+            scan_start_time: 5.0,
+            ion_injection_time: 1.0,
+            total_ion_current: 1000.0,
+            precursors: vec![crate::spectrum::Precursor {
+                mz: precursor_mz,
+                charge: Some(2),
+                intensity: Some(10000.0),
+                ..Default::default()
+            }],
+            masses: vec![
+                (138.0550 - 1.0072765) as f32,
+                (204.0867 - 1.0072765) as f32,
+                (366.1395 - 1.0072765) as f32,
+                (b3 - 1.0072765) as f32,
+                (y0 - 1.0072765) as f32,
+                (y1 - 1.0072765) as f32,
+                600.0,
+                700.0,
+            ],
+            intensities: vec![500.0, 1000.0, 500.0, 350.0, 800.0, 900.0, 100.0, 100.0],
+            charges: vec![1; 8],
+            mobilities: vec![],
+        };
+
+        let make_eng = |decoy: bool, junction: bool| RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::NLinked,
+                fragmentation_mode: DissociationMode::Hcd,
+                min_oxonium_intensity: 0.02,
+                require_core_fragments: true,
+                min_fragment_score: 5.0,
+                min_total_score: 10.0,
+                oxonium_triage: true,
+                precursor_tol_ppm: 15.0,
+                fragment_tol_ppm: 25.0,
+                ..Default::default()
+            },
+            glycans: vec![(
+                glycan,
+                glycan_mass,
+                glycan.to_verbose_string(),
+                "High-Mannose",
+                GlycanRole::Target,
+            )],
+            glycan_linkages: vec![library::LinkageClass::N],
+            glycan_entries: Vec::new(),
+            peptides: vec![IndexedGlycoPeptide {
+                mass: pep_mass,
+                sequence: pep_seq.to_string(),
+                proteins: if decoy { "rev_P1".to_string() } else { "P1".to_string() },
+                decoy,
+                site_index: 2,
+                is_junction_sequon: junction,
+            }],
+            o_peptides: Vec::new(),
+            y_index: Default::default(),
+            glytoucan_map: Default::default(),
+            library_report: library::LibraryLoadReport::default(),
+            multi_pairs: Vec::new(),
+        };
+
+        let decoy_psm = make_eng(true, false).search_spectrum(&spec, "t20.mgf").psm.expect("decoy PSM");
+        assert_eq!(decoy_psm.localization_level, "Decoy");
+        assert_eq!(decoy_psm.localization_prob, 0.0);
+
+        let junc_psm = make_eng(false, true).search_spectrum(&spec, "t20.mgf").psm.expect("junction PSM");
+        assert_eq!(junc_psm.localization_level, "JunctionUnlocalized");
+        assert_eq!(junc_psm.localization_prob, 0.0);
     }
 
     #[test]
