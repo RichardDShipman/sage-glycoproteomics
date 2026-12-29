@@ -1871,7 +1871,19 @@ impl RustGlycoSearchEngine {
             };
         }
         let mut trace = collect.then(|| {
-            unassigned::SearchTrace::new(active_mode, ion_trap_cutoff, ox_count, ox_quiet_count)
+            let mut tr =
+                unassigned::SearchTrace::new(active_mode, ion_trap_cutoff, ox_count, ox_quiet_count);
+            if self.params.unassigned_decoy_control {
+                let null_hits = unassigned::count_shifted_oxonium_null(
+                    &peaks,
+                    base_intensity,
+                    frag_ppm,
+                    frag_tol_da_opt,
+                    min_ox_rel,
+                );
+                tr.set_shifted_oxonium_positive(null_hits >= 2);
+            }
+            tr
         });
 
         // Candidate charges: if precursor charge is annotated and >= 2, use it; otherwise test z=2,3,4
@@ -2295,6 +2307,8 @@ impl RustGlycoSearchEngine {
                                     false,
                                     cz_matched > 0,
                                     cz_matched,
+                                    pep.decoy,
+                                    *glycan_role == GlycanRole::Entrapment,
                                 );
                             }
                             continue;
@@ -2316,6 +2330,8 @@ impl RustGlycoSearchEngine {
                                         false,
                                         cz_matched > 0,
                                         cz_matched,
+                                        pep.decoy,
+                                        *glycan_role == GlycanRole::Entrapment,
                                     );
                                 }
                                 continue;
@@ -2336,6 +2352,8 @@ impl RustGlycoSearchEngine {
                                     false,
                                     cz_matched > 0,
                                     cz_matched,
+                                    pep.decoy,
+                                    *glycan_role == GlycanRole::Entrapment,
                                 );
                             }
                             continue;
@@ -2384,6 +2402,8 @@ impl RustGlycoSearchEngine {
                                     by_matched > 0,
                                     cz_matched > 0,
                                     backbone_matched,
+                                    pep.decoy,
+                                    *glycan_role == GlycanRole::Entrapment,
                                 );
                             }
                             continue;
@@ -2497,6 +2517,8 @@ impl RustGlycoSearchEngine {
                                     by_matched > 0,
                                     cz_matched > 0,
                                     backbone_matched,
+                                    pep.decoy,
+                                    *glycan_role == GlycanRole::Entrapment,
                                 );
                             }
                             continue;

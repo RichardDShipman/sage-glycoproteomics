@@ -2119,6 +2119,7 @@ impl Runner {
                             scan: spec.id.clone(),
                             regime: glycan_params.fragmentation_mode,
                             is_identified: false,
+                            is_decoy_psm: false,
                             evidence: ev_opt,
                         })
                     } else {
@@ -2277,6 +2278,7 @@ impl Runner {
                         scan: p.scan.clone(),
                         regime: mode,
                         is_identified: true,
+                        is_decoy_psm: false,
                         evidence: None,
                     });
                 } else if !p.is_decoy {
@@ -2286,6 +2288,7 @@ impl Runner {
                         scan: p.scan.clone(),
                         regime: mode,
                         is_identified: false,
+                        is_decoy_psm: false,
                         evidence: Some(ev),
                     });
                 } else {
@@ -2294,6 +2297,7 @@ impl Runner {
                         scan: p.scan.clone(),
                         regime: mode,
                         is_identified: false,
+                        is_decoy_psm: true,
                         evidence: None,
                     });
                 }

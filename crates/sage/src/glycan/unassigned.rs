@@ -363,6 +363,103 @@ pub struct UnassignedEvidence {
     pub cause_code: CauseCode,
     pub near_miss: Option<NearMissCandidate>,
     pub ion_trap_low_mass_cutoff: bool,
+    pub near_miss_is_decoy: bool,
+    pub near_miss_is_entrapment: bool,
+    pub shifted_oxonium_positive: bool,
+}
+
+/// False-evidence control metrics reported beside every unassigned list count (`T06`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FalseEvidenceControl {
+    pub method: String,
+    pub decoy_control_enabled: bool,
+    pub shifted_oxonium_null_hits: usize,
+    pub decoy_near_miss_count: usize,
+    pub entrapment_near_miss_count: usize,
+    pub decoy_psm_scans: usize,
+    pub estimated_false_evidence_rate: f64,
+    pub shifted_oxonium_null_rate: Option<f64>,
+}
+
+/// Jeffreys continuity-corrected rate `(k + 0.5) / (n + 0.5)` rounded UP at 5 decimal places.
+/// Never emits exact `0.0`.
+#[inline]
+pub fn jeffreys_rate_ceil_5dp(hits: usize, denom: usize) -> f64 {
+    let raw = ((hits as f64) + 0.5) / ((denom.max(1) as f64) + 0.5);
+    let rounded = (raw * 100_000.0).ceil() / 100_000.0;
+    rounded.clamp(0.00001, 1.0)
+}
+
+/// Compute per-file/regime false-evidence rate beside every list count (never bare counts).
+pub fn compute_false_evidence_control(
+    decoy_control_enabled: bool,
+    total_ms2: usize,
+    listed: usize,
+    shifted_oxonium_null_hits: usize,
+    decoy_near_miss_count: usize,
+    entrapment_near_miss_count: usize,
+    decoy_psm_scans: usize,
+) -> FalseEvidenceControl {
+    let reuse_hits = decoy_near_miss_count.saturating_add(entrapment_near_miss_count);
+    let (method, control_hits, shifted_null_rate) = if decoy_control_enabled {
+        (
+            "shifted_oxonium_plus_entrapment_decoy_reuse".to_string(),
+            reuse_hits.saturating_add(shifted_oxonium_null_hits),
+            Some(jeffreys_rate_ceil_5dp(shifted_oxonium_null_hits, total_ms2)),
+        )
+    } else {
+        (
+            "entrapment_decoy_reuse_only".to_string(),
+            reuse_hits,
+            None,
+        )
+    };
+    let estimated_false_evidence_rate = jeffreys_rate_ceil_5dp(control_hits, listed);
+    FalseEvidenceControl {
+        method,
+        decoy_control_enabled,
+        shifted_oxonium_null_hits,
+        decoy_near_miss_count,
+        entrapment_near_miss_count,
+        decoy_psm_scans,
+        estimated_false_evidence_rate,
+        shifted_oxonium_null_rate: shifted_null_rate,
+    }
+}
+
+/// Count empirical null oxonium hits using a non-biological `+11.0 Da` shift on the 18-plex panel.
+pub fn count_shifted_oxonium_null(
+    peaks: &[(f64, f64)],
+    base_intensity: f64,
+    frag_ppm: f64,
+    frag_tol_da: Option<f64>,
+    min_ox_rel: f64,
+) -> usize {
+    if peaks.is_empty() || base_intensity <= 0.0 {
+        return 0;
+    }
+    const SHIFT_DA: f64 = 11.0;
+    let mut hits = 0usize;
+    for &ox in &super::triage::DIAGNOSTIC_OXONIUM_IONS_18PLEX {
+        let target = ox + SHIFT_DA;
+        let tol = frag_tol_da.unwrap_or_else(|| (target * frag_ppm * 1e-6).max(0.002));
+        let lo = target - tol;
+        let hi = target + tol;
+        let idx = peaks.partition_point(|&(mz, _)| mz < lo);
+        let mut max_i = 0.0_f64;
+        for &(mz, inten) in &peaks[idx..] {
+            if mz > hi {
+                break;
+            }
+            if inten > max_i {
+                max_i = inten;
+            }
+        }
+        if (max_i / base_intensity) >= min_ox_rel {
+            hits += 1;
+        }
+    }
+    hits
 }
 
 impl UnassignedEvidence {
@@ -747,7 +844,8 @@ pub struct SearchTrace {
     raw_prec_arith: bool,
     saw_mass_match: bool,
     saw_core_signal: bool,
-    best_rejected: Option<(KillingGate, NearMissCandidate, usize)>,
+    shifted_oxonium_positive: bool,
+    best_rejected: Option<(KillingGate, NearMissCandidate, usize, bool, bool)>,
 }
 
 impl SearchTrace {
@@ -774,8 +872,13 @@ impl SearchTrace {
             raw_prec_arith: false,
             saw_mass_match: false,
             saw_core_signal: false,
+            shifted_oxonium_positive: false,
             best_rejected: None,
         }
+    }
+
+    pub fn set_shifted_oxonium_positive(&mut self, positive: bool) {
+        self.shifted_oxonium_positive = positive;
     }
 
     pub fn observe_mass_match(&mut self) {
@@ -802,6 +905,8 @@ impl SearchTrace {
         has_by: bool,
         has_cz: bool,
         backbone_matched: usize,
+        is_decoy: bool,
+        is_entrapment: bool,
     ) {
         self.saw_mass_match = true;
         self.raw_y |= has_y;
@@ -812,7 +917,7 @@ impl SearchTrace {
 
         let replace = match &self.best_rejected {
             None => true,
-            Some((_, prev, _)) => score > prev.score.unwrap_or(f64::NEG_INFINITY),
+            Some((_, prev, _, _, _)) => score > prev.score.unwrap_or(f64::NEG_INFINITY),
         };
         if replace {
             self.best_rejected = Some((
@@ -826,6 +931,8 @@ impl SearchTrace {
                     glytoucan_accession: glytoucan.filter(|s| !s.is_empty()).map(|s| s.to_string()),
                 },
                 backbone_matched,
+                is_decoy,
+                is_entrapment,
             ));
         }
     }
@@ -843,17 +950,18 @@ impl SearchTrace {
             self.raw_prec_arith,
         );
 
-        let (killing_gate, near_miss, bb_matched) = match self.best_rejected {
-            Some((gate, nm, bb)) => (gate, Some(nm), bb),
-            None => {
-                let g = if self.saw_mass_match && !self.saw_core_signal {
-                    KillingGate::YCorePrefilter
-                } else {
-                    KillingGate::NoMassMatch
-                };
-                (g, None, 0)
-            }
-        };
+        let (killing_gate, near_miss, bb_matched, near_miss_is_decoy, near_miss_is_entrapment) =
+            match self.best_rejected {
+                Some((gate, nm, bb, is_d, is_e)) => (gate, Some(nm), bb, is_d, is_e),
+                None => {
+                    let g = if self.saw_mass_match && !self.saw_core_signal {
+                        KillingGate::YCorePrefilter
+                    } else {
+                        KillingGate::NoMassMatch
+                    };
+                    (g, None, 0, false, false)
+                }
+            };
 
         let glycan_tier = if self.saw_mass_match && (self.raw_y || self.raw_nl) {
             GlycanTier::G2
@@ -905,6 +1013,9 @@ impl SearchTrace {
             cause_code,
             near_miss,
             ion_trap_low_mass_cutoff: self.ion_trap_low_mass_cutoff,
+            near_miss_is_decoy,
+            near_miss_is_entrapment,
+            shifted_oxonium_positive: self.shifted_oxonium_positive,
         }
     }
 }
@@ -1355,5 +1466,18 @@ mod tests {
             classify(&ev, DissociationMode::Hcd),
             Some(UnassignedCategory::BothPartialNearMiss)
         );
+    }
+
+    #[test]
+    fn test_false_evidence_control_never_zero_and_reflects_toggle() {
+        let c_off = compute_false_evidence_control(false, 1000, 100, 5, 0, 0, 10);
+        assert_eq!(c_off.method, "entrapment_decoy_reuse_only");
+        assert!(c_off.shifted_oxonium_null_rate.is_none());
+        assert!(c_off.estimated_false_evidence_rate > 0.0);
+
+        let c_on = compute_false_evidence_control(true, 1000, 100, 5, 2, 1, 10);
+        assert_eq!(c_on.method, "shifted_oxonium_plus_entrapment_decoy_reuse");
+        assert!(c_on.shifted_oxonium_null_rate.unwrap() > 0.0);
+        assert!(c_on.estimated_false_evidence_rate > c_off.estimated_false_evidence_rate);
     }
 }

@@ -9,8 +9,8 @@ use std::io::BufWriter;
 
 use sage_cloudpath::Url;
 use sage_core::glycan::unassigned::{
-    classify, DenominatorSummary, GlycanTier, PeptideTier, UnassignedCategory, UnassignedEvidence,
-    UnassignedRow,
+    classify, compute_false_evidence_control, DenominatorSummary, FalseEvidenceControl, GlycanTier,
+    PeptideTier, UnassignedCategory, UnassignedEvidence, UnassignedRow,
 };
 use sage_core::glycan::DissociationMode;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ pub struct UnassignedRecordInput {
     pub scan: String,
     pub regime: DissociationMode,
     pub is_identified: bool,
+    pub is_decoy_psm: bool,
     pub evidence: Option<UnassignedEvidence>,
 }
 
@@ -41,6 +42,8 @@ pub struct PerFileRegimeSummary {
     pub below_min_tier_excluded: usize,
     pub balanced: bool,
     pub category_counts: BTreeMap<String, usize>,
+    pub false_evidence_control: FalseEvidenceControl,
+    pub summary_line: String,
 }
 
 /// Top-level `unassigned_summary.json` report.
@@ -142,6 +145,7 @@ pub fn write_unassigned_outputs(
             &mut wtr,
             groups,
             min_tier,
+            decoy_control_enabled,
             &mut per_file_regime,
         )?;
         wtr.flush()?;
@@ -154,6 +158,7 @@ pub fn write_unassigned_outputs(
             &mut wtr,
             groups,
             min_tier,
+            decoy_control_enabled,
             &mut per_file_regime,
         )?;
         wtr.flush()?;
@@ -179,6 +184,7 @@ fn stream_groups<W: std::io::Write>(
     wtr: &mut csv::Writer<W>,
     groups: BTreeMap<(String, String), Vec<UnassignedRecordInput>>,
     min_tier: GlycanTier,
+    decoy_control_enabled: bool,
     out_summary: &mut BTreeMap<String, PerFileRegimeSummary>,
 ) -> anyhow::Result<()> {
     for ((file, regime_label), mut bucket) in groups {
@@ -187,6 +193,10 @@ fn stream_groups<W: std::io::Write>(
 
         let mut denom = DenominatorSummary::default();
         let mut below_min_tier_excluded = 0usize;
+        let mut shifted_null_hits = 0usize;
+        let mut decoy_near_miss_count = 0usize;
+        let mut entrapment_near_miss_count = 0usize;
+        let mut decoy_psm_scans = 0usize;
 
         for rec in bucket {
             if rec.is_identified {
@@ -194,9 +204,15 @@ fn stream_groups<W: std::io::Write>(
                 continue;
             }
             let Some(ref ev) = rec.evidence else {
+                if rec.is_decoy_psm {
+                    decoy_psm_scans += 1;
+                }
                 denom.record_outcome(false, None, rec.regime);
                 continue;
             };
+            if ev.shifted_oxonium_positive {
+                shifted_null_hits += 1;
+            }
             match classify(ev, rec.regime) {
                 Some(UnassignedCategory::LowQualityUnjudgeable) => {
                     denom.record_outcome(false, Some(ev), rec.regime);
@@ -209,6 +225,12 @@ fn stream_groups<W: std::io::Write>(
                         below_min_tier_excluded += 1;
                         denom.record_outcome(false, None, rec.regime);
                     } else {
+                        if ev.near_miss_is_decoy {
+                            decoy_near_miss_count += 1;
+                        }
+                        if ev.near_miss_is_entrapment {
+                            entrapment_near_miss_count += 1;
+                        }
                         let row = UnassignedRow::from_evidence(
                             &file,
                             &rec.scan,
@@ -227,6 +249,26 @@ fn stream_groups<W: std::io::Write>(
             }
         }
 
+        let fec = compute_false_evidence_control(
+            decoy_control_enabled,
+            denom.total_ms2,
+            denom.listed,
+            shifted_null_hits,
+            decoy_near_miss_count,
+            entrapment_near_miss_count,
+            decoy_psm_scans,
+        );
+        let summary_line = format!(
+            "{file} | {regime_label}: identified={} listed={} (false_evidence_rate={:.5}) no_evidence={} unjudgeable={} / total_ms2={}",
+            denom.identified,
+            denom.listed,
+            fec.estimated_false_evidence_rate,
+            denom.no_evidence,
+            denom.unjudgeable,
+            denom.total_ms2
+        );
+        log::info!("[unassigned] {summary_line}");
+
         let key = format!("{file}|{regime_label}");
         let summary = PerFileRegimeSummary {
             file,
@@ -239,6 +281,8 @@ fn stream_groups<W: std::io::Write>(
             below_min_tier_excluded,
             balanced: denom.is_balanced(),
             category_counts: denom.category_counts,
+            false_evidence_control: fec,
+            summary_line,
         };
         out_summary.insert(key, summary);
     }
@@ -264,6 +308,7 @@ mod tests {
             scan: "scan=02".to_string(),
             regime: DissociationMode::Etcid,
             is_identified: false,
+            is_decoy_psm: false,
             evidence: Some(UnassignedEvidence {
                 glycan_tier: GlycanTier::G1,
                 peptide_tier: PeptideTier::P0,
@@ -285,6 +330,7 @@ mod tests {
             scan: "scan=10".to_string(),
             regime: DissociationMode::Hcd,
             is_identified: false,
+            is_decoy_psm: false,
             evidence: Some(UnassignedEvidence {
                 glycan_tier: GlycanTier::G1,
                 peptide_tier: PeptideTier::P0,
@@ -296,6 +342,7 @@ mod tests {
             scan: "scan=01".to_string(),
             regime: DissociationMode::Hcd,
             is_identified: true,
+            is_decoy_psm: false,
             evidence: None,
         };
         let rec_hcd_low = UnassignedRecordInput {
@@ -303,6 +350,7 @@ mod tests {
             scan: "scan=05".to_string(),
             regime: DissociationMode::Hcd,
             is_identified: false,
+            is_decoy_psm: false,
             evidence: Some(UnassignedEvidence::from_early_gate(
                 EarlyGateOutcome::TooFewPeaks,
             )),
@@ -312,6 +360,7 @@ mod tests {
             scan: "scan=09".to_string(),
             regime: DissociationMode::Hcd,
             is_identified: false,
+            is_decoy_psm: true,
             evidence: None,
         };
 
@@ -341,6 +390,10 @@ mod tests {
         assert_eq!(a_sum.listed, 1);
         assert_eq!(a_sum.no_evidence, 1);
         assert_eq!(a_sum.unjudgeable, 1);
+        assert!(a_sum.false_evidence_control.estimated_false_evidence_rate > 0.0);
+        assert!(a_sum.summary_line.contains("false_evidence_rate="));
+        assert!(a_sum.summary_line.contains("total_ms2=4"));
+        assert_eq!(a_sum.false_evidence_control.decoy_psm_scans, 1);
 
         let b_sum = &report.per_file_regime["b.mgf|etcid"];
         assert!(b_sum.balanced);
