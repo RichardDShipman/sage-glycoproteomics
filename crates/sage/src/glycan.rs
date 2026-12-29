@@ -795,6 +795,14 @@ pub struct GlycanPSMRecord {
     pub site_pair_localization_prob: f64,
     #[serde(default)]
     pub site_pair_localization_level: String,
+    #[serde(default)]
+    pub glycan_entry_id: Option<usize>,
+    #[serde(default = "default_definition_level_str")]
+    pub definition_level: String,
+}
+
+fn default_definition_level_str() -> String {
+    "composition".to_string()
 }
 
 impl GlycanComposition {
@@ -860,6 +868,7 @@ pub struct RustGlycoSearchEngine {
     pub params: GlycanSearchParameters,
     pub glycans: Vec<(GlycanComposition, f64, String, &'static str, GlycanRole)>,
     pub glycan_linkages: Vec<library::LinkageClass>,
+    pub glycan_entries: Vec<library::GlycanLibraryEntry>,
     pub peptides: Vec<IndexedGlycoPeptide>,
     pub o_peptides: Vec<IndexedGlycoPeptide>,
     #[allow(dead_code)]
@@ -879,29 +888,31 @@ impl RustGlycoSearchEngine {
         let (lib_entries, library_report) =
             library::resolve_library(&params).map_err(|e| e.to_string())?;
         let mut glytoucan_map = std::collections::HashMap::new();
-        let mut linkage_map = std::collections::HashMap::new();
+        let mut glycan_entries = lib_entries;
+        glycan_entries.sort_by(|a, b| {
+            a.mass
+                .total_cmp(&b.mass)
+                .then_with(|| a.verbose.cmp(&b.verbose))
+                .then_with(|| a.linkage_class.as_str().cmp(b.linkage_class.as_str()))
+                .then_with(|| {
+                    let ra = if a.role == GlycanRole::Entrapment { 1u8 } else { 0u8 };
+                    let rb = if b.role == GlycanRole::Entrapment { 1u8 } else { 0u8 };
+                    ra.cmp(&rb)
+                })
+        });
         let mut glycans: Vec<(GlycanComposition, f64, String, &'static str, GlycanRole)> =
-            Vec::with_capacity(lib_entries.len());
-        for e in lib_entries {
-            linkage_map
-                .entry((e.verbose.clone(), e.role))
-                .or_insert(e.linkage_class);
+            Vec::with_capacity(glycan_entries.len());
+        let mut glycan_linkages: Vec<library::LinkageClass> =
+            Vec::with_capacity(glycan_entries.len());
+        for e in &glycan_entries {
             if !e.glytoucan.is_empty() {
-                glytoucan_map.entry(e.verbose.clone()).or_insert(e.glytoucan);
+                glytoucan_map
+                    .entry(e.verbose.clone())
+                    .or_insert_with(|| e.glytoucan.clone());
             }
-            glycans.push((e.composition, e.mass, e.verbose, e.glycan_class, e.role));
+            glycans.push((e.composition, e.mass, e.verbose.clone(), e.glycan_class, e.role));
+            glycan_linkages.push(e.linkage_class);
         }
-        glycans.sort_by(|a, b| a.1.total_cmp(&b.1));
-        glycans.dedup_by(|a, b| a.2 == b.2 && a.4 == b.4);
-        let glycan_linkages: Vec<library::LinkageClass> = glycans
-            .iter()
-            .map(|(_, _, g_str, _, g_role)| {
-                linkage_map
-                    .get(&(g_str.clone(), *g_role))
-                    .copied()
-                    .unwrap_or(library::LinkageClass::Both)
-            })
-            .collect();
         let mut cterm_nk_nr_sequons: std::collections::HashSet<(bool, Vec<u8>)> =
             std::collections::HashSet::new();
         if params.mode != GlycanMode::OLinked {
@@ -1084,6 +1095,7 @@ impl RustGlycoSearchEngine {
             params,
             glycans,
             glycan_linkages,
+            glycan_entries,
             peptides,
             o_peptides,
             y_index,
@@ -2337,9 +2349,10 @@ impl RustGlycoSearchEngine {
                                 by_matched_fraction: (by_matched_fraction * 1000.0).round() / 1000.0,
                                 cz_matched_fraction: (cz_matched_fraction * 1000.0).round() / 1000.0,
                                 glytoucan_accession: self
-                                    .glytoucan_map
-                                    .get(glycan_str)
-                                    .cloned()
+                                    .glycan_entries
+                                    .get(glycan_idx)
+                                    .map(|e| e.glytoucan.clone())
+                                    .or_else(|| self.glytoucan_map.get(glycan_str).cloned())
                                     .unwrap_or_default(),
                                 ms1_envelope_available: env_avail,
                                 ms1_envelope_cosine: (env_cos * 10000.0).round() / 10000.0,
@@ -2347,6 +2360,15 @@ impl RustGlycoSearchEngine {
                                 site_glycan_assignments: format!("{}:{}", glycosite_pos, glycan_str),
                                 site_pair_localization_prob: localization_prob,
                                 site_pair_localization_level: "SingleSite".to_string(),
+                                glycan_entry_id: self
+                                    .glycan_entries
+                                    .get(glycan_idx)
+                                    .map(|e| e.entry_id),
+                                definition_level: self
+                                    .glycan_entries
+                                    .get(glycan_idx)
+                                    .map(|e| e.definition_level.as_str().to_string())
+                                    .unwrap_or_else(|| "composition".to_string()),
                             });
                         }
                         }
@@ -2516,6 +2538,8 @@ impl RustGlycoSearchEngine {
                                     site_glycan_assignments: assign_str,
                                     site_pair_localization_prob: pair_prob,
                                     site_pair_localization_level: pair_lvl.to_string(),
+                                    glycan_entry_id: None,
+                                    definition_level: "composition".to_string(),
                                 });
                             }
                         }
@@ -2934,6 +2958,8 @@ mod tests {
                 site_glycan_assignments: "N11:Hex(5)HexNAc(4)NeuAc(2)".to_string(),
                 site_pair_localization_prob: 1.0,
                 site_pair_localization_level: "SingleSite".to_string(),
+                glycan_entry_id: None,
+                definition_level: "composition".to_string(),
             });
         }
         for i in 0..6 {
@@ -2990,6 +3016,8 @@ mod tests {
                 site_glycan_assignments: "N1:Hex(7)HexNAc(2)".to_string(),
                 site_pair_localization_prob: 1.0,
                 site_pair_localization_level: "SingleSite".to_string(),
+                glycan_entry_id: None,
+                definition_level: "composition".to_string(),
             });
         }
         RustGlycoSearchEngine::compute_q_values(&mut psms);
@@ -3025,6 +3053,7 @@ mod tests {
             glycans: vec![(glycan, glycan_mass, "Hex(5)HexNAc(2)".to_string(), "High-Mannose", GlycanRole::Target)],
             y_index: Default::default(),
             glytoucan_map: Default::default(),
+            glycan_entries: Vec::new(),
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
@@ -3163,6 +3192,7 @@ mod tests {
             o_peptides: Default::default(),
             y_index: Default::default(),
             glytoucan_map: Default::default(),
+            glycan_entries: Vec::new(),
             multi_pairs: vec![pair],
             library_report: library::LibraryLoadReport::default(),
         };
@@ -3341,6 +3371,7 @@ mod tests {
             ],
             y_index: Default::default(),
             glytoucan_map: Default::default(),
+            glycan_entries: Vec::new(),
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
@@ -3452,6 +3483,7 @@ mod tests {
             )],
             y_index: Default::default(),
             glytoucan_map: Default::default(),
+            glycan_entries: Vec::new(),
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
@@ -3530,6 +3562,7 @@ mod tests {
             )],
             y_index: Default::default(),
             glytoucan_map: Default::default(),
+            glycan_entries: Vec::new(),
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
@@ -3592,6 +3625,7 @@ mod tests {
             o_peptides: Vec::new(),
             y_index: candidates::YComplementaryIndex::build(&[]),
             glytoucan_map: std::collections::HashMap::new(),
+            glycan_entries: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
             multi_pairs: Vec::new(),
         };

@@ -2417,7 +2417,11 @@ impl Runner {
             rec.push_field(itoa::Buffer::new().format(p.y_vote_count).as_bytes());
             rec.push_field(p.fragment_tol_used.as_bytes());
             rec.push_field(p.hypothesis_class.as_bytes());
-            rec.push_field(b"composition");
+            rec.push_field(if p.definition_level.is_empty() {
+                b"composition"
+            } else {
+                p.definition_level.as_bytes()
+            });
             rec.push_field(if p.ms1_envelope_available { b"true" } else { b"false" });
             rec.push_field(if p.ms1_envelope_available {
                 format!("{:.4}", p.ms1_envelope_cosine).into_bytes()

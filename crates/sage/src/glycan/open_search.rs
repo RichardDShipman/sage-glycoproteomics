@@ -249,6 +249,12 @@ pub fn search_spectrum_open_pass2(
                         site_glycan_assignments: format!("N{}:{}", pep.site_index + 1, g_str),
                         site_pair_localization_prob: loc_prob,
                         site_pair_localization_level: "SingleSite".to_string(),
+                        glycan_entry_id: engine.glycan_entries.get(gi).map(|e| e.entry_id),
+                        definition_level: engine
+                            .glycan_entries
+                            .get(gi)
+                            .map(|e| e.definition_level.as_str().to_string())
+                            .unwrap_or_else(|| "composition".to_string()),
                         ms1_intensity: (ms1_intensity * 10.0).round() / 10.0,
                         is_decoy: pep.decoy,
                         q_value: 1.0,

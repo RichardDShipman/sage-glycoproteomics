@@ -72,6 +72,18 @@ impl LinkageClass {
         }
     }
 
+    pub fn parse_strict(raw: &str, line: usize) -> Result<Self, GlycanLibraryError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "both" => Ok(LinkageClass::Both),
+            "n" | "n_linked" => Ok(LinkageClass::N),
+            "o" | "o_linked" => Ok(LinkageClass::O),
+            other => Err(GlycanLibraryError::InvalidLinkageClass {
+                line,
+                value: other.to_string(),
+            }),
+        }
+    }
+
     pub fn matches_mode(&self, mode: GlycanMode) -> bool {
         match mode {
             GlycanMode::NLinked => matches!(self, LinkageClass::N | LinkageClass::Both),
@@ -102,6 +114,7 @@ fn default_include_entrapment() -> bool {
 /// Single parsed glycan library entry with full provenance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GlycanLibraryEntry {
+    pub entry_id: usize,
     pub composition: GlycanComposition,
     pub mass: f64,
     pub verbose: String,
@@ -174,6 +187,14 @@ pub enum GlycanLibraryError {
         line: usize,
         value: String,
     },
+    InvalidLinkageClass {
+        line: usize,
+        value: String,
+    },
+    InvalidRole {
+        line: usize,
+        value: String,
+    },
     MassMismatch {
         line: usize,
         composition: String,
@@ -222,6 +243,12 @@ impl fmt::Display for GlycanLibraryError {
             }
             GlycanLibraryError::InvalidDefinitionLevel { line, value } => {
                 write!(f, "Invalid definition_level in library line {line}: '{value}'")
+            }
+            GlycanLibraryError::InvalidLinkageClass { line, value } => {
+                write!(f, "Invalid linkage_class in library line {line}: '{value}'")
+            }
+            GlycanLibraryError::InvalidRole { line, value } => {
+                write!(f, "Invalid role in library line {line}: '{value}'")
             }
             GlycanLibraryError::MassMismatch {
                 line,
@@ -327,7 +354,7 @@ pub fn parse_library_tsv_with_report(
         };
 
         let linkage_class = if is_provenance_row || cols.len() > 3 {
-            LinkageClass::parse(col_val("linkage_class", 3))
+            LinkageClass::parse_strict(col_val("linkage_class", 3), line_no)?
         } else {
             LinkageClass::Both
         };
@@ -355,13 +382,22 @@ pub fn parse_library_tsv_with_report(
             String::new()
         };
 
-        let role = if role_str == "entrapment"
-            || col1_decoy
-            || (comp.neugc > 0 && role_str.is_empty() && species.contains("Homo sapiens"))
-        {
-            GlycanRole::Entrapment
-        } else {
-            GlycanRole::Target
+        let role = match role_str.as_str() {
+            "entrapment" | "decoy" => GlycanRole::Entrapment,
+            "target" => GlycanRole::Target,
+            "" => {
+                if col1_decoy || (comp.neugc > 0 && species.contains("Homo sapiens")) {
+                    GlycanRole::Entrapment
+                } else {
+                    GlycanRole::Target
+                }
+            }
+            other => {
+                return Err(GlycanLibraryError::InvalidRole {
+                    line: line_no,
+                    value: other.to_string(),
+                });
+            }
         };
 
         if !seen.insert((comp, linkage_class, role)) {
@@ -432,6 +468,7 @@ pub fn parse_library_tsv_with_report(
         }
 
         entries.push(GlycanLibraryEntry {
+            entry_id: 0,
             composition: comp,
             mass: computed_mass,
             verbose: comp.to_verbose_string(),
@@ -452,7 +489,20 @@ pub fn parse_library_tsv_with_report(
         });
     }
 
-    entries.sort_by(|a, b| a.mass.total_cmp(&b.mass));
+    entries.sort_by(|a, b| {
+        a.mass
+            .total_cmp(&b.mass)
+            .then_with(|| a.verbose.cmp(&b.verbose))
+            .then_with(|| a.linkage_class.as_str().cmp(b.linkage_class.as_str()))
+            .then_with(|| {
+                let ra = if a.role == GlycanRole::Entrapment { 1u8 } else { 0u8 };
+                let rb = if b.role == GlycanRole::Entrapment { 1u8 } else { 0u8 };
+                ra.cmp(&rb)
+            })
+    });
+    for (id, e) in entries.iter_mut().enumerate() {
+        e.entry_id = id;
+    }
     let target_count = entries
         .iter()
         .filter(|e| e.role == GlycanRole::Target)
@@ -544,6 +594,7 @@ pub fn resolve_library(
         for hex in 3..=15 {
             let comp = GlycanComposition::new(hex, 2, 0, 0);
             entries.push(GlycanLibraryEntry {
+                entry_id: 0,
                 composition: comp,
                 mass: comp.monoisotopic_mass(),
                 verbose: comp.to_verbose_string(),
@@ -561,6 +612,7 @@ pub fn resolve_library(
             for hex in 1..=7 {
                 let comp = GlycanComposition::new(hex, 0, 0, 0);
                 entries.push(GlycanLibraryEntry {
+                    entry_id: 0,
                     composition: comp,
                     mass: comp.monoisotopic_mass(),
                     verbose: comp.to_verbose_string(),
@@ -599,6 +651,7 @@ pub fn resolve_library(
                                     comp.neugc = neugc;
                                     comp.xyl = xyl;
                                     entries.push(GlycanLibraryEntry {
+                                        entry_id: 0,
                                         composition: comp,
                                         mass: comp.monoisotopic_mass(),
                                         verbose: comp.to_verbose_string(),
@@ -622,6 +675,7 @@ pub fn resolve_library(
             for og in super::OGlycanLibraryGenerator::generate_canonical_library() {
                 let comp = og.to_composition();
                 entries.push(GlycanLibraryEntry {
+                    entry_id: 0,
                     composition: comp,
                     mass: comp.monoisotopic_mass(),
                     verbose: comp.to_verbose_string(),
@@ -662,12 +716,35 @@ pub fn resolve_library(
             }
         }
     }
-    entries.sort_by(|a, b| a.mass.total_cmp(&b.mass));
+    entries.sort_by(|a, b| {
+        a.mass
+            .total_cmp(&b.mass)
+            .then_with(|| a.verbose.cmp(&b.verbose))
+            .then_with(|| a.linkage_class.as_str().cmp(b.linkage_class.as_str()))
+    });
+    let mut canonical = String::new();
+    for (id, e) in entries.iter_mut().enumerate() {
+        e.entry_id = id;
+        let role_str = if e.role == GlycanRole::Entrapment {
+            "entrapment"
+        } else {
+            "target"
+        };
+        canonical.push_str(&format!(
+            "{}\t{}\t{}\t{}\n",
+            e.verbose,
+            e.linkage_class.as_str(),
+            role_str,
+            e.glytoucan
+        ));
+    }
+    let preset_sha = sha256_hex(canonical.as_bytes());
+    verify_sha(&preset, &preset_sha, expected_sha)?;
     let curated = preset != "combinatorial_grid" && preset != "mammalian_standard";
     let target_count = entries.len();
     let report = LibraryLoadReport {
         resolved_source: preset,
-        sha256: String::new(),
+        sha256: preset_sha,
         curated,
         target_count,
         entrapment_count: 0,
@@ -1016,5 +1093,59 @@ mod tests {
         params.library = "fungal".to_string();
         let (fungal_entries, _) = resolve_library(&params).unwrap();
         assert!(fungal_entries.iter().any(|e| e.linkage_class == LinkageClass::O && e.composition.hex >= 1 && e.composition.hexnac == 0));
+    }
+
+    #[test]
+    fn test_strict_role_and_linkage_parsing() {
+        let bad_role = "composition\tglytoucan\tdefinition_level\tlinkage_class\trole\ttier\tspecies\tsource\n\
+                        Hex(5)HexNAc(2)\t\tcomposition\tN\tunknown_role\thuman\tHomo sapiens\tT\n";
+        assert!(matches!(
+            parse_library_tsv_with_report(bad_role, "t", GlycanMode::Both, true),
+            Err(GlycanLibraryError::InvalidRole { line: 2, .. })
+        ));
+
+        let bad_lc = "composition\tglytoucan\tdefinition_level\tlinkage_class\trole\ttier\tspecies\tsource\n\
+                      Hex(5)HexNAc(2)\t\tcomposition\tC_linked\ttarget\thuman\tHomo sapiens\tT\n";
+        assert!(matches!(
+            parse_library_tsv_with_report(bad_lc, "t", GlycanMode::Both, true),
+            Err(GlycanLibraryError::InvalidLinkageClass { line: 2, .. })
+        ));
+    }
+
+    #[test]
+    fn test_distinct_linkage_entries_preserve_entry_ids_and_definition_level() {
+        let tsv = "composition\tglytoucan\tdefinition_level\tlinkage_class\trole\ttier\tspecies\tsource\n\
+                   Hex(1)HexNAc(2)\tG11111AA\tcomposition\tN\ttarget\thuman\tHomo sapiens\tT\n\
+                   Hex(1)HexNAc(2)\tG22222BB\ttopology\tO\ttarget\thuman\tHomo sapiens\tT\n";
+        let (entries, _) = parse_library_tsv_with_report(tsv, "t", GlycanMode::Both, true).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_ne!(entries[0].entry_id, entries[1].entry_id);
+        assert_ne!(entries[0].linkage_class, entries[1].linkage_class);
+        assert!(entries.iter().any(|e| e.definition_level == DefinitionLevel::Topology && e.glytoucan == "G22222BB"));
+        assert!(entries.iter().any(|e| e.definition_level == DefinitionLevel::Composition && e.glytoucan == "G11111AA"));
+    }
+
+    #[test]
+    fn test_programmatic_preset_emits_sha256_and_verifies_checksum() {
+        let params = GlycanSearchParameters {
+            mode: GlycanMode::NLinked,
+            library: "high_mannose".to_string(),
+            ..Default::default()
+        };
+        let (_, rep) = resolve_library(&params).unwrap();
+        assert_eq!(rep.sha256.len(), 64);
+        assert!(rep.sha256.chars().all(|c| c.is_ascii_hexdigit()));
+
+        let mut bad = params;
+        bad.glycan_library = Some(GlycanLibraryConfig {
+            preset: Some("high_mannose".to_string()),
+            path: None,
+            sha256: Some("0".repeat(64)),
+            include_entrapment: true,
+        });
+        assert!(matches!(
+            resolve_library(&bad),
+            Err(GlycanLibraryError::ChecksumMismatch { .. })
+        ));
     }
 }

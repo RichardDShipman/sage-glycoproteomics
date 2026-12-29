@@ -604,6 +604,8 @@ mod tests {
             site_glycan_assignments: format!("{site}:Hex(5)HexNAc(2)"),
             site_pair_localization_prob: 1.0,
             site_pair_localization_level: "SingleSite".to_string(),
+            glycan_entry_id: None,
+            definition_level: "composition".to_string(),
         }
     }
 
