@@ -366,6 +366,7 @@ pub struct UnassignedEvidence {
     pub near_miss_is_decoy: bool,
     pub near_miss_is_entrapment: bool,
     pub shifted_oxonium_positive: bool,
+    pub oxonium_count: usize,
 }
 
 /// False-evidence control metrics reported beside every unassigned list count (`T06`).
@@ -588,7 +589,7 @@ pub fn classify(
     None
 }
 
-/// Flattened, never-say-sanitized row ready for streaming into `unassigned_spectra.tsv`.
+/// Flattened, never-say-sanitized row ready for streaming into `results.sage_glycoproteomics.unassigned_spectra.tsv`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UnassignedRow {
     pub file: String,
@@ -837,6 +838,7 @@ pub struct SearchTrace {
     mode: DissociationMode,
     ion_trap_low_mass_cutoff: bool,
     raw_oxonium: bool,
+    ox_count: usize,
     raw_y: bool,
     raw_nl: bool,
     raw_by: bool,
@@ -865,6 +867,7 @@ impl SearchTrace {
             mode,
             ion_trap_low_mass_cutoff,
             raw_oxonium,
+            ox_count,
             raw_y: false,
             raw_nl: false,
             raw_by: false,
@@ -1016,6 +1019,7 @@ impl SearchTrace {
             near_miss_is_decoy,
             near_miss_is_entrapment,
             shifted_oxonium_positive: self.shifted_oxonium_positive,
+            oxonium_count: self.ox_count,
         }
     }
 }
@@ -1051,6 +1055,7 @@ pub fn evidence_from_triage_fail(
             CauseCode::GateFiltered
         },
         ion_trap_low_mass_cutoff,
+        oxonium_count: ox_count,
         ..Default::default()
     }
 }
@@ -1066,6 +1071,7 @@ pub fn evidence_from_glcnac_skip(mode: DissociationMode, ox_count: usize) -> Una
         families,
         killing_gate: KillingGate::OLinkedGlcNacDominant,
         cause_code: CauseCode::GateFiltered,
+        oxonium_count: ox_count,
         ..Default::default()
     }
 }
@@ -1106,6 +1112,7 @@ pub fn evidence_from_fdr_rejection(
             glytoucan_accession: (!psm.glytoucan_accession.is_empty())
                 .then(|| psm.glytoucan_accession.clone()),
         }),
+        oxonium_count: psm.oxonium_count,
         ..Default::default()
     }
 }

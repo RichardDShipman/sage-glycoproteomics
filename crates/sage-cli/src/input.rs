@@ -265,10 +265,10 @@ pub struct GlycanOptions {
     /// [EXPERIMENTAL] Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: false)
     #[serde(default)]
     pub include_unoccupied: Option<bool>,
-    /// [EXPERIMENTAL] Emit unassigned_spectra.tsv and unassigned_summary.json (default: false)
+    /// [EXPERIMENTAL] Emit results.sage_glycoproteomics.unassigned_spectra.tsv and results.sage_glycoproteomics.unassigned_summary.json (default: false)
     #[serde(default)]
     pub unassigned_spectra: Option<bool>,
-    /// Minimum glycan tier emitted in unassigned_spectra.tsv (default: "G1")
+    /// Minimum glycan tier emitted in results.sage_glycoproteomics.unassigned_spectra.tsv (default: "G1")
     #[serde(default)]
     pub unassigned_min_tier: Option<String>,
     /// Enable decoy/null control for unassigned spectra false-evidence rate (default: true)

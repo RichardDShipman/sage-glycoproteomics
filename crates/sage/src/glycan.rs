@@ -115,7 +115,7 @@ pub struct GlycanSearchParameters {
     /// [EXPERIMENTAL] Collect read-only unassigned spectra evidence at existing gates (default: false; zero scoring/FDR feedback)
     #[serde(default)]
     pub unassigned_spectra: bool,
-    /// Minimum glycan tier emitted in `unassigned_spectra.tsv` (locked default: "G1" per D1)
+    /// Minimum glycan tier emitted in `results.sage_glycoproteomics.unassigned_spectra.tsv` (locked default: "G1" per D1)
     #[serde(default = "default_unassigned_min_tier")]
     pub unassigned_min_tier: String,
     /// Enable decoy/null control alongside unassigned spectra list (benchmarked true vs false per D2)

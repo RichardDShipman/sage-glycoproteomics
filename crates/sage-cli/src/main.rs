@@ -154,7 +154,7 @@ fn main() -> anyhow::Result<()> {
                 .long("unassigned-spectra")
                 .action(clap::ArgAction::SetTrue)
                 .conflicts_with("no-unassigned-spectra")
-                .help("[EXPERIMENTAL] Emit unassigned_spectra.tsv and unassigned_summary.json (default: off; requires --glycan)"),
+                .help("[EXPERIMENTAL] Emit results.sage_glycoproteomics.unassigned_spectra.tsv and results.sage_glycoproteomics.unassigned_summary.json (default: off; requires --glycan)"),
         )
         .arg(
             Arg::new("no-unassigned-spectra")

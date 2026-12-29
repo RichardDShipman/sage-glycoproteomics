@@ -2161,9 +2161,38 @@ impl Runner {
                         outcome.evidence,
                     );
                     let un_rec = if collect_unassigned && spec.level == 2 && psm_opt.is_none() {
+                        let (precursor_mz, charge, neutral_mass, inverse_k0, ccs_angstrom2) =
+                            if let Some(prec) = spec.precursors.first() {
+                                let mz = prec.mz as f64;
+                                let z = prec.charge.unwrap_or(2).max(1);
+                                let nm = (mz - 1.00727647) * (z as f64);
+                                let inv_k0 = prec.inverse_ion_mobility.unwrap_or(0.0) as f64;
+                                let ccs = if inv_k0 > 0.0 {
+                                    sage_core::glycan::calculate_ccs(inv_k0, z, nm)
+                                } else {
+                                    0.0
+                                };
+                                (
+                                    (mz * 1e5).round() / 1e5,
+                                    z,
+                                    (nm * 1e4).round() / 1e4,
+                                    (inv_k0 * 1e4).round() / 1e4,
+                                    (ccs * 100.0).round() / 100.0,
+                                )
+                            } else {
+                                (0.0, 0, 0.0, 0.0, 0.0)
+                            };
+                        let ox_cnt = ev_opt.as_ref().map(|e| e.oxonium_count).unwrap_or(0);
                         Some(super::unassigned_writer::UnassignedRecordInput {
                             file: fname.to_string(),
                             scan: spec.id.clone(),
+                            rt_min: spec.scan_start_time,
+                            precursor_mz,
+                            charge,
+                            neutral_mass,
+                            inverse_k0,
+                            ccs_angstrom2,
+                            oxonium_count: ox_cnt,
                             regime: glycan_params.fragmentation_mode,
                             is_identified: false,
                             is_decoy_psm: false,
@@ -2337,6 +2366,13 @@ impl Runner {
                     unassigned_non_psm.push(super::unassigned_writer::UnassignedRecordInput {
                         file: p.file.clone(),
                         scan: p.scan.clone(),
+                        rt_min: p.rt_min,
+                        precursor_mz: p.precursor_mz,
+                        charge: p.charge,
+                        neutral_mass: p.neutral_mass,
+                        inverse_k0: p.inverse_k0,
+                        ccs_angstrom2: p.ccs_angstrom2,
+                        oxonium_count: p.oxonium_count,
                         regime: mode,
                         is_identified: true,
                         is_decoy_psm: false,
@@ -2347,6 +2383,13 @@ impl Runner {
                     unassigned_non_psm.push(super::unassigned_writer::UnassignedRecordInput {
                         file: p.file.clone(),
                         scan: p.scan.clone(),
+                        rt_min: p.rt_min,
+                        precursor_mz: p.precursor_mz,
+                        charge: p.charge,
+                        neutral_mass: p.neutral_mass,
+                        inverse_k0: p.inverse_k0,
+                        ccs_angstrom2: p.ccs_angstrom2,
+                        oxonium_count: p.oxonium_count,
                         regime: mode,
                         is_identified: false,
                         is_decoy_psm: false,
@@ -2356,6 +2399,13 @@ impl Runner {
                     unassigned_non_psm.push(super::unassigned_writer::UnassignedRecordInput {
                         file: p.file.clone(),
                         scan: p.scan.clone(),
+                        rt_min: p.rt_min,
+                        precursor_mz: p.precursor_mz,
+                        charge: p.charge,
+                        neutral_mass: p.neutral_mass,
+                        inverse_k0: p.inverse_k0,
+                        ccs_angstrom2: p.ccs_angstrom2,
+                        oxonium_count: p.oxonium_count,
                         regime: mode,
                         is_identified: false,
                         is_decoy_psm: true,

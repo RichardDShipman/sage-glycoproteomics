@@ -1,4 +1,4 @@
-//! Streaming, deterministic writer for `unassigned_spectra.tsv` and `unassigned_summary.json` (`T05`).
+//! Streaming, deterministic writer for `results.sage_glycoproteomics.unassigned_spectra.tsv` and `results.sage_glycoproteomics.unassigned_summary.json` (`T05`).
 //!
 //! Enforces strict per-file/regime stratification (never merging across regimes), exact
 //! denominator accounting (`identified + listed + no_evidence + unjudgeable == total_ms2`),
@@ -15,21 +15,28 @@ use sage_core::glycan::unassigned::{
 use sage_core::glycan::DissociationMode;
 use serde::{Deserialize, Serialize};
 
-pub const UNASSIGNED_TSV_NAME: &str = "unassigned_spectra.tsv";
-pub const UNASSIGNED_SUMMARY_NAME: &str = "unassigned_summary.json";
+pub const UNASSIGNED_TSV_NAME: &str = "results.sage_glycoproteomics.unassigned_spectra.tsv";
+pub const UNASSIGNED_SUMMARY_NAME: &str = "results.sage_glycoproteomics.unassigned_summary.json";
 
 /// Compact per-MS2 input record passed from the runner after FDR resolution.
 #[derive(Clone, Debug)]
 pub struct UnassignedRecordInput {
     pub file: String,
     pub scan: String,
+    pub rt_min: f32,
+    pub precursor_mz: f64,
+    pub charge: u8,
+    pub neutral_mass: f64,
+    pub inverse_k0: f64,
+    pub ccs_angstrom2: f64,
+    pub oxonium_count: usize,
     pub regime: DissociationMode,
     pub is_identified: bool,
     pub is_decoy_psm: bool,
     pub evidence: Option<UnassignedEvidence>,
 }
 
-/// Per-file/regime denominator summary emitted inside `unassigned_summary.json`.
+/// Per-file/regime denominator summary emitted inside `results.sage_glycoproteomics.unassigned_summary.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PerFileRegimeSummary {
     pub file: String,
@@ -46,7 +53,7 @@ pub struct PerFileRegimeSummary {
     pub summary_line: String,
 }
 
-/// Top-level `unassigned_summary.json` report.
+/// Top-level `results.sage_glycoproteomics.unassigned_summary.json` report.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UnassignedSummaryReport {
     pub schema: String,
@@ -57,9 +64,16 @@ pub struct UnassignedSummaryReport {
     pub per_file_regime: BTreeMap<String, PerFileRegimeSummary>,
 }
 
-const TSV_HEADERS: [&str; 22] = [
-    "file",
+const TSV_HEADERS: [&str; 29] = [
     "scan",
+    "file",
+    "rt_min",
+    "precursor_mz",
+    "charge",
+    "neutral_mass",
+    "inverse_k0",
+    "ccs_angstrom2",
+    "oxonium_count",
     "regime",
     "primary_category",
     "glycan_tier",
@@ -84,11 +98,26 @@ const TSV_HEADERS: [&str; 22] = [
 
 fn write_row<W: std::io::Write>(
     wtr: &mut csv::Writer<W>,
+    rec: &UnassignedRecordInput,
     row: &UnassignedRow,
 ) -> anyhow::Result<()> {
+    let rt_s = format!("{:.3}", rec.rt_min);
+    let mz_s = format!("{:.5}", rec.precursor_mz);
+    let z_s = rec.charge.to_string();
+    let nm_s = format!("{:.4}", rec.neutral_mass);
+    let k0_s = format!("{:.4}", rec.inverse_k0);
+    let ccs_s = format!("{:.2}", rec.ccs_angstrom2);
+    let ox_s = rec.oxonium_count.to_string();
     wtr.write_record([
-        row.file.as_str(),
         row.scan.as_str(),
+        row.file.as_str(),
+        rt_s.as_str(),
+        mz_s.as_str(),
+        z_s.as_str(),
+        nm_s.as_str(),
+        k0_s.as_str(),
+        ccs_s.as_str(),
+        ox_s.as_str(),
         row.regime.as_str(),
         row.primary_category.as_str(),
         row.glycan_tier.as_str(),
@@ -113,7 +142,7 @@ fn write_row<W: std::io::Write>(
     Ok(())
 }
 
-/// Stream scan-sorted `unassigned_spectra.tsv` and write per-file/regime `unassigned_summary.json`.
+/// Stream scan-sorted `results.sage_glycoproteomics.unassigned_spectra.tsv` and write per-file/regime `results.sage_glycoproteomics.unassigned_summary.json`.
 pub fn write_unassigned_outputs(
     output_directory: &Url,
     min_tier: GlycanTier,
@@ -239,7 +268,7 @@ fn stream_groups<W: std::io::Write>(
                             cat,
                             ev,
                         );
-                        write_row(wtr, &row)?;
+                        write_row(wtr, &rec, &row)?;
                         denom.record_outcome(false, Some(ev), rec.regime);
                     }
                 }
@@ -306,6 +335,13 @@ mod tests {
         let rec_etd = UnassignedRecordInput {
             file: "b.mgf".to_string(),
             scan: "scan=02".to_string(),
+            rt_min: 12.345,
+            precursor_mz: 812.34567,
+            charge: 3,
+            neutral_mass: 2434.0152,
+            inverse_k0: 1.1234,
+            ccs_angstrom2: 678.91,
+            oxonium_count: 2,
             regime: DissociationMode::Etcid,
             is_identified: false,
             is_decoy_psm: false,
@@ -328,6 +364,13 @@ mod tests {
         let rec_hcd_listed = UnassignedRecordInput {
             file: "a.mgf".to_string(),
             scan: "scan=10".to_string(),
+            rt_min: 20.5,
+            precursor_mz: 1001.5,
+            charge: 2,
+            neutral_mass: 2000.9854,
+            inverse_k0: 0.0,
+            ccs_angstrom2: 0.0,
+            oxonium_count: 4,
             regime: DissociationMode::Hcd,
             is_identified: false,
             is_decoy_psm: false,
@@ -340,6 +383,13 @@ mod tests {
         let rec_hcd_id = UnassignedRecordInput {
             file: "a.mgf".to_string(),
             scan: "scan=01".to_string(),
+            rt_min: 1.0,
+            precursor_mz: 500.0,
+            charge: 2,
+            neutral_mass: 997.9854,
+            inverse_k0: 0.0,
+            ccs_angstrom2: 0.0,
+            oxonium_count: 3,
             regime: DissociationMode::Hcd,
             is_identified: true,
             is_decoy_psm: false,
@@ -348,6 +398,13 @@ mod tests {
         let rec_hcd_low = UnassignedRecordInput {
             file: "a.mgf".to_string(),
             scan: "scan=05".to_string(),
+            rt_min: 5.0,
+            precursor_mz: 600.0,
+            charge: 2,
+            neutral_mass: 1197.9854,
+            inverse_k0: 0.0,
+            ccs_angstrom2: 0.0,
+            oxonium_count: 0,
             regime: DissociationMode::Hcd,
             is_identified: false,
             is_decoy_psm: false,
@@ -358,6 +415,13 @@ mod tests {
         let rec_hcd_none = UnassignedRecordInput {
             file: "a.mgf".to_string(),
             scan: "scan=09".to_string(),
+            rt_min: 9.0,
+            precursor_mz: 700.0,
+            charge: 2,
+            neutral_mass: 1397.9854,
+            inverse_k0: 0.0,
+            ccs_angstrom2: 0.0,
+            oxonium_count: 0,
             regime: DissociationMode::Hcd,
             is_identified: false,
             is_decoy_psm: true,
@@ -372,15 +436,18 @@ mod tests {
         )
         .unwrap();
 
+        assert!(tsv_url.as_str().ends_with("results.sage_glycoproteomics.unassigned_spectra.tsv"));
+        assert!(summary_url.as_str().ends_with("results.sage_glycoproteomics.unassigned_summary.json"));
+
         let tsv_txt = std::fs::read_to_string(tsv_url.to_file_path().unwrap()).unwrap();
         let lines: Vec<&str> = tsv_txt.lines().collect();
         assert_eq!(lines.len(), 3); // header + 2 listed rows
-        assert!(lines[1].starts_with("a.mgf\tscan=10\thcd\t"));
-        assert!(lines[2].starts_with("b.mgf\tscan=02\tetcid\t"));
-        // oxonium_b column (index 6) must be empty for ETciD (not_observable)
+        assert!(lines[1].starts_with("scan=10\ta.mgf\t20.500\t1001.50000\t2\t2000.9854\t0.0000\t0.00\t4\thcd\t"));
+        assert!(lines[2].starts_with("scan=02\tb.mgf\t12.345\t812.34567\t3\t2434.0152\t1.1234\t678.91\t2\tetcid\t"));
+        // oxonium_b column (index 13) must be empty for ETciD (not_observable)
         let etcid_cols: Vec<&str> = lines[2].split('\t').collect();
-        assert_eq!(etcid_cols.len(), 22);
-        assert_eq!(etcid_cols[6], "");
+        assert_eq!(etcid_cols.len(), 29);
+        assert_eq!(etcid_cols[13], "");
 
         assert!(summary_url.to_file_path().unwrap().exists());
         let a_sum = &report.per_file_regime["a.mgf|hcd"];

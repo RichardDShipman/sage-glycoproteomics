@@ -108,7 +108,7 @@ Hex(5)HexNAc(4)NeuAc(2)	G09427KT	composition	N	target	human_serum	Homo sapiens	G
 
 ## Output Schema (`results.sage_glycoproteomics.tsv`)
 
-`sage-glycoproteomics` writes `results.sage_glycoproteomics.tsv` (tab-delimited, 50 columns) alongside `glycan_composition_summary.csv` and `run_metadata.json` (plus separate `results.sage_glycoproteomics.open_pass2.tsv` when `[EXPERIMENTAL]` `open_delta_search` yields hits, and `unassigned_spectra.tsv` + `unassigned_summary.json` when `[EXPERIMENTAL]` `--unassigned-spectra` is enabled):
+`sage-glycoproteomics` writes `results.sage_glycoproteomics.tsv` (tab-delimited, 50 columns) alongside `glycan_composition_summary.csv` and `run_metadata.json` (plus separate `results.sage_glycoproteomics.open_pass2.tsv` when `[EXPERIMENTAL]` `open_delta_search` yields hits, and `results.sage_glycoproteomics.unassigned_spectra.tsv` + `results.sage_glycoproteomics.unassigned_summary.json` when `[EXPERIMENTAL]` `--unassigned-spectra` is enabled):
 
 - **Spectrum & Precursor (8):** `scan`, `file`, `rt_min`, `precursor_mz`, `charge`, `neutral_mass`, `inverse_k0`, `ccs_angstrom2`
 - **Peptide & Glycan (10):** `peptide`, `proteins`, `glycan_composition`, `glytoucan_accession`, `glycan_class`, `glycan_role`, `glycan_mass`, `pep_mass`, `delta_mass_da`, `ppm_error`
