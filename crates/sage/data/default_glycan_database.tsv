@@ -634,3 +634,15 @@ Hex(0)HexNAc(2)Fuc(2)	G67009AN	composition	O	target	default	Homo sapiens	GlyGen_
 Hex(0)HexNAc(2)NeuAc(1)	G68985JM	composition	O	target	default	Homo sapiens	GlyGen_GNOme
 Hex(0)HexNAc(2)NeuAc(2)	G38638KM	composition	O	target	default	Homo sapiens	GlyGen_GNOme
 Hex(0)HexNAc(4)	G84435MS	composition	O	target	default	Homo sapiens	GlyGen_GNOme
+Hex(3)HexNAc(2)Pho(1)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(3)HexNAc(2)Pho(2)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(4)HexNAc(2)Pho(1)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(4)HexNAc(2)Pho(2)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(5)HexNAc(2)Pho(1)	G90448RI	composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(5)HexNAc(2)Pho(2)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(6)HexNAc(2)Pho(1)	G93180LE	composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(6)HexNAc(2)Pho(2)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(7)HexNAc(2)Pho(1)	G14889BN	composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(7)HexNAc(2)Pho(2)	G97183VL	composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(8)HexNAc(2)Pho(1)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P
+Hex(8)HexNAc(2)Pho(2)		composition	N	target	default	Homo sapiens	Caval2019_PXD010333_M6P

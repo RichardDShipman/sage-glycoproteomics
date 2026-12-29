@@ -122,7 +122,18 @@ pub struct LibraryLoadReport {
     pub curated: bool,
     pub target_count: usize,
     pub entrapment_count: usize,
+    #[serde(default)]
+    pub tokens_present: Vec<String>,
     pub warnings: Vec<String>,
+}
+
+/// Collect canonical residue/substituent tokens present (count > 0) across loaded entries.
+pub fn collect_tokens_present(entries: &[GlycanLibraryEntry]) -> Vec<String> {
+    super::substituents::REGISTRY
+        .iter()
+        .filter(|spec| entries.iter().any(|e| spec.residue.get(&e.composition) > 0))
+        .map(|spec| spec.token.to_string())
+        .collect()
 }
 
 /// Structured, fail-loud errors for glycan library resolution and parsing (§5.5).
@@ -279,10 +290,10 @@ pub fn parse_library_tsv_with_report(
         if comp_str.is_empty() {
             continue;
         }
-        let comp = GlycanComposition::parse_shorthand(comp_str).ok_or_else(|| {
+        let comp = GlycanComposition::try_parse_shorthand(comp_str).map_err(|e| {
             GlycanLibraryError::InvalidMonosaccharide {
                 line: line_no,
-                value: comp_str.to_string(),
+                value: format!("{comp_str} ({e})"),
             }
         })?;
 
@@ -455,6 +466,7 @@ pub fn parse_library_tsv_with_report(
         curated: true,
         target_count,
         entrapment_count,
+        tokens_present: collect_tokens_present(&entries),
         warnings,
     };
     Ok((entries, report))
@@ -658,6 +670,7 @@ pub fn resolve_library(
         curated,
         target_count,
         entrapment_count: 0,
+        tokens_present: collect_tokens_present(&entries),
         warnings: if curated {
             Vec::new()
         } else {
@@ -810,7 +823,109 @@ mod tests {
         assert!(report.curated);
         assert!(entries.iter().any(|e| e.linkage_class == LinkageClass::N && e.role == GlycanRole::Target));
         assert!(entries.iter().any(|e| e.linkage_class == LinkageClass::O && e.role == GlycanRole::Target));
-        assert!(entries.iter().all(|e| is_valid_glytoucan(&e.glytoucan)));
+        // Accessions are never invented: only the 8 unverified M6P compositions may be blank.
+        assert!(entries
+            .iter()
+            .all(|e| e.glytoucan.is_empty() || is_valid_glytoucan(&e.glytoucan)));
+        assert!(entries
+            .iter()
+            .filter(|e| e.glytoucan.is_empty())
+            .all(|e| e.composition.pho > 0));
+    }
+
+    #[test]
+    fn test_default_library_contains_twelve_m6p_compositions() {
+        let (entries, report) = parse_library_tsv_with_report(
+            DEFAULT_GLYCAN_DATABASE_TSV,
+            "default",
+            GlycanMode::Both,
+            true,
+        )
+        .expect("default DB must load with Pho tokens");
+        // 647 rows = 551 targets + 96 NeuGc entrapment (v0.1.11: 539 + 96 = 635).
+        assert_eq!(report.target_count, 551);
+        assert_eq!(report.entrapment_count, 96);
+        assert_eq!(entries.len(), 647);
+        let m6p: Vec<_> = entries
+            .iter()
+            .filter(|e| e.composition.pho > 0)
+            .collect();
+        assert_eq!(m6p.len(), 12);
+        for e in &m6p {
+            assert_eq!(e.composition.hexnac, 2);
+            assert!((3..=8).contains(&e.composition.hex));
+            assert!((1..=2).contains(&e.composition.pho));
+            assert_eq!(e.linkage_class, LinkageClass::N);
+            assert_eq!(e.definition_level, DefinitionLevel::Composition);
+        }
+        let acc = |hex: u8, pho: u8| {
+            m6p.iter()
+                .find(|e| e.composition.hex == hex && e.composition.pho == pho)
+                .map(|e| e.glytoucan.clone())
+                .unwrap()
+        };
+        assert_eq!(acc(5, 1), "G90448RI");
+        assert_eq!(acc(6, 1), "G93180LE");
+        assert_eq!(acc(7, 1), "G14889BN");
+        assert_eq!(acc(7, 2), "G97183VL");
+    }
+
+    #[test]
+    fn test_unknown_token_in_custom_library_names_token_and_line() {
+        let tsv = "composition\tglytoucan\tdefinition_level\tlinkage_class\trole\ttier\tspecies\tsource\n\
+                   Hex(5)HexNAc(2)\tG12345AB\tcomposition\tN\ttarget\thuman\tHomo sapiens\tGNOme\n\
+                   Hex(3)HexNAc(2)Bor(1)\t\tcomposition\tN\ttarget\thuman\tHomo sapiens\tGNOme\n";
+        let err = parse_library_tsv_with_report(tsv, "t", GlycanMode::Both, false).unwrap_err();
+        match err {
+            GlycanLibraryError::InvalidMonosaccharide { line, value } => {
+                assert_eq!(line, 3);
+                assert!(value.contains("Bor"), "{value}");
+            }
+            other => panic!("unexpected error {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_pho_sulf_custom_library_loads_and_round_trips() {
+        let tsv = "composition\tglytoucan\tdefinition_level\tlinkage_class\trole\ttier\tspecies\tsource\n\
+                   Hex(7)HexNAc(2)Ph(2)\tG97183VL\tcomposition\tN\ttarget\thuman\tHomo sapiens\tT\n\
+                   Hex(5)HexNAc(4)Sulf(1)\t\tcomposition\tN\ttarget\thuman\tHomo sapiens\tT\n";
+        let (entries, _) = parse_library_tsv_with_report(tsv, "t", GlycanMode::Both, false).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].composition.pho, 2);
+        assert_eq!(entries[1].composition.sulf, 1);
+        for e in &entries {
+            let s = e.composition.to_verbose_string();
+            assert_eq!(GlycanComposition::parse_shorthand(&s).unwrap(), e.composition);
+        }
+    }
+
+    #[test]
+    fn test_v0111_635_row_library_still_loads() {
+        let v0111: String = DEFAULT_GLYCAN_DATABASE_TSV
+            .lines()
+            .filter(|l| !l.contains("Caval2019_PXD010333_M6P"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (_, report) =
+            parse_library_tsv_with_report(&v0111, "v0111", GlycanMode::Both, true).unwrap();
+        assert_eq!(report.target_count, 539);
+        assert_eq!(report.entrapment_count, 96);
+        assert!(!report.tokens_present.contains(&"Pho".to_string()));
+        assert!((super::super::triage::OXONIUM_PHOSPHO_HEX - 243.0269).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_default_library_report_lists_pho_token() {
+        let (_, report) = parse_library_tsv_with_report(
+            DEFAULT_GLYCAN_DATABASE_TSV,
+            "default",
+            GlycanMode::Both,
+            true,
+        )
+        .unwrap();
+        assert!(report.tokens_present.contains(&"Pho".to_string()));
+        assert!(!report.tokens_present.contains(&"Sulf".to_string()));
     }
 
     #[test]

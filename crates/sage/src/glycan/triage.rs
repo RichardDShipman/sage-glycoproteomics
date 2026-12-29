@@ -13,6 +13,9 @@ pub const OXONIUM_HEXA: f64 = 175.0243;
 pub const OXONIUM_HEXNAC_H2O: f64 = 186.0761;
 pub const OXONIUM_HEXNAC: f64 = 204.0867;
 pub const OXONIUM_PHOSPHO_HEXNAC: f64 = 243.0264;
+/// Phosphorylated hexose diagnostic oxonium ion `[Hex+HPO3+H]+` (Appendix B M6P criterion, 243.0269 m/z).
+/// Kept outside `DIAGNOSTIC_OXONIUM_IONS_18PLEX` so neutral-glycan triage stays byte-identical to v0.1.11.
+pub const OXONIUM_PHOSPHO_HEX: f64 = 243.0269;
 pub const OXONIUM_NEUAC_H2O: f64 = 274.0921;
 pub const OXONIUM_SULF_HEXNAC: f64 = 284.0435;
 pub const OXONIUM_NEUGC_H2O: f64 = 290.0870;

@@ -14,6 +14,7 @@ pub mod library;
 pub mod localization;
 pub mod open_search;
 pub mod scoring;
+pub mod substituents;
 pub mod triage;
 pub use localization::*;
 pub use triage::*;
@@ -169,7 +170,9 @@ pub struct GlycanComposition {
     pub neugc: u8,
     #[serde(default)]
     pub xyl: u8,
+    #[serde(default)]
     pub pho: u8,
+    #[serde(default)]
     pub sulf: u8,
 }
 
@@ -416,75 +419,16 @@ impl GlycanComposition {
         frags
     }
 
-    /// Parse a standard glycan shorthand string, such as `Hex(5)HexNAc(4)NeuAc(1)Fuc(1)`
-    /// or concise formula `N4H5F1S1`.
+    /// Parse a glycan shorthand string, such as `Hex(5)HexNAc(4)NeuAc(1)Fuc(1)`,
+    /// `Hex(7)HexNAc(2)Pho(2)`, or concise `N4H5F1S1`. Returns `None` on any error;
+    /// use [`Self::try_parse_shorthand`] for the reason.
     pub fn parse_shorthand(s: &str) -> Option<Self> {
-        let mut comp = Self::default();
-        let trimmed = s.trim();
-
-        if trimmed.contains('(') {
-            // 1. Verbose shorthand: Hex(5)HexNAc(2)Fuc(1)NeuAc(1)
-            for part in trimmed.split(|c: char| c == ')' || c == ',' || c == ' ') {
-                let p = part.trim();
-                if p.is_empty() {
-                    continue;
-                }
-                if let Some(idx) = p.find('(') {
-                    let name = p[..idx].trim();
-                    let count_str = &p[idx + 1..];
-                    if let Ok(cnt) = count_str.parse::<u8>() {
-                        match name {
-                            "Hex" | "H" => comp.hex = cnt,
-                            "HexNAc" | "N" => comp.hexnac = cnt,
-                            "Fuc" | "dHex" | "F" => comp.dhex = cnt,
-                            "NeuAc" | "Neu5Ac" | "S" | "A" => comp.neuac = cnt,
-                            "NeuGc" | "G" => comp.neugc = cnt,
-                            "Xyl" | "X" | "Pent" => comp.xyl = cnt,
-                            _ => return None,
-                        }
-                    }
-                }
-            }
-        } else {
-            // 2. Concise shorthand: e.g. N4H5F1S1
-            let mut curr_char = None;
-            let mut num_buf = String::new();
-
-            for c in trimmed.chars() {
-                if c.is_alphabetic() {
-                    if let Some(prev) = curr_char {
-                        let count: u8 = num_buf.parse().unwrap_or(1);
-                        comp.assign_concise(prev, count);
-                        num_buf.clear();
-                    }
-                    curr_char = Some(c);
-                } else if c.is_ascii_digit() {
-                    num_buf.push(c);
-                }
-            }
-            if let Some(prev) = curr_char {
-                let count: u8 = num_buf.parse().unwrap_or(1);
-                comp.assign_concise(prev, count);
-            }
-        }
-
-        if comp.hex > 0 || comp.hexnac > 0 {
-            Some(comp)
-        } else {
-            None
-        }
+        Self::try_parse_shorthand(s).ok()
     }
 
-    fn assign_concise(&mut self, token: char, count: u8) {
-        match token {
-            'N' => self.hexnac = count,
-            'H' => self.hex = count,
-            'F' => self.dhex = count,
-            'S' | 'A' => self.neuac = count,
-            'G' => self.neugc = count,
-            'X' => self.xyl = count,
-            _ => {}
-        }
+    /// Parse a glycan shorthand string, reporting unknown tokens by name and position.
+    pub fn try_parse_shorthand(s: &str) -> Result<Self, substituents::CompositionParseError> {
+        substituents::parse_composition(s)
     }
 
     /// Predict the chromatographic retention shift (Delta RT in minutes) imparted by
@@ -729,7 +673,8 @@ impl Default for GlycanRole {
     }
 }
 
-/// Embedded static built-in N+O glycan database TSV (635 GlyTouCan-annotated entries).
+/// Embedded static built-in N+O glycan database TSV (647 entries: 635 GlyTouCan-annotated
+/// N/O compositions plus 12 mannose-6-phosphate `Man3-8 HexNAc2 Pho1/Pho2` compositions).
 pub const DEFAULT_GLYCAN_DATABASE_TSV: &str = include_str!("../data/default_glycan_database.tsv");
 /// Embedded curated human serum glycan library TSV (344 target+entrapment entries).
 pub const HUMAN_SERUM_TSV: &str = include_str!("../data/human_serum_glycans.tsv");
@@ -875,6 +820,7 @@ pub struct RustGlycoSearchEngine {
     pub y_index: candidates::YComplementaryIndex,
     #[allow(dead_code)]
     pub glytoucan_map: std::collections::HashMap<String, String>,
+    pub library_report: library::LibraryLoadReport,
     pub multi_pairs: Vec<MultiGlycanPair>,
 }
 
@@ -884,19 +830,23 @@ impl RustGlycoSearchEngine {
         params: GlycanSearchParameters,
         db: &crate::database::IndexedDatabase,
     ) -> Result<Self, String> {
-        let glycans = Self::generate_glycan_library_strict(&params)?;
+        let (lib_entries, library_report) =
+            library::resolve_library(&params).map_err(|e| e.to_string())?;
         let mut glytoucan_map = std::collections::HashMap::new();
         let mut linkage_map = std::collections::HashMap::new();
-        if let Ok((lib_entries, _)) = library::resolve_library(&params) {
-            for e in lib_entries {
-                linkage_map
-                    .entry((e.verbose.clone(), e.role))
-                    .or_insert(e.linkage_class);
-                if !e.glytoucan.is_empty() {
-                    glytoucan_map.entry(e.verbose).or_insert(e.glytoucan);
-                }
+        let mut glycans: Vec<(GlycanComposition, f64, String, &'static str, GlycanRole)> =
+            Vec::with_capacity(lib_entries.len());
+        for e in lib_entries {
+            linkage_map
+                .entry((e.verbose.clone(), e.role))
+                .or_insert(e.linkage_class);
+            if !e.glytoucan.is_empty() {
+                glytoucan_map.entry(e.verbose.clone()).or_insert(e.glytoucan);
             }
+            glycans.push((e.composition, e.mass, e.verbose, e.glycan_class, e.role));
         }
+        glycans.sort_by(|a, b| a.1.total_cmp(&b.1));
+        glycans.dedup_by(|a, b| a.2 == b.2 && a.4 == b.4);
         let glycan_linkages: Vec<library::LinkageClass> = glycans
             .iter()
             .map(|(_, _, g_str, _, g_role)| {
@@ -1092,6 +1042,7 @@ impl RustGlycoSearchEngine {
             o_peptides,
             y_index,
             glytoucan_map,
+            library_report,
             multi_pairs,
         })
     }
@@ -2009,6 +1960,32 @@ impl RustGlycoSearchEngine {
                                 oxonium_comp_adj += 20.0;
                             } else if ox_iso_ratio_spec <= 1.5 {
                                 oxonium_comp_adj += 10.0;
+                            }
+                        }
+                        // Phospho-hexose diagnostic ion (m/z 243.0269, Appendix B) & phosphate neutral losses.
+                        // Strictly gated on glycan.pho > 0 so neutral glycans execute zero new arithmetic.
+                        if glycan.pho > 0 {
+                            if ox_diag_mode {
+                                let phex_rel = Self::max_intensity_in_frag_tol(
+                                    &peaks,
+                                    triage::OXONIUM_PHOSPHO_HEX,
+                                    frag_ppm,
+                                    frag_tol_da_opt,
+                                ) / base_intensity;
+                                if phex_rel >= 0.005 {
+                                    oxonium_comp_adj += 15.0 * (1.0 + (phex_rel * 100.0).ln_1p());
+                                }
+                            }
+                            let hpo3_nl_mz = (neutral_mass - PHO_MASS
+                                + (charge as f64) * crate::mass::PROTON as f64)
+                                / (charge as f64);
+                            let h3po4_nl_mz = (neutral_mass - (PHO_MASS + 18.010565)
+                                + (charge as f64) * crate::mass::PROTON as f64)
+                                / (charge as f64);
+                            if Self::max_intensity_in_frag_tol(&peaks, hpo3_nl_mz, frag_ppm, frag_tol_da_opt) > 0.0
+                                || Self::max_intensity_in_frag_tol(&peaks, h3po4_nl_mz, frag_ppm, frag_tol_da_opt) > 0.0
+                            {
+                                oxonium_comp_adj += 6.0;
                             }
                         }
                         let cz_glyco_credit = if matches!(
@@ -2971,6 +2948,7 @@ mod tests {
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -3105,6 +3083,7 @@ mod tests {
             y_index: Default::default(),
             glytoucan_map: Default::default(),
             multi_pairs: vec![pair],
+            library_report: library::LibraryLoadReport::default(),
         };
 
         let (_, psm_opt) = engine.search_spectrum(&spec, "multi.mzML");
@@ -3284,6 +3263,7 @@ mod tests {
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -3394,6 +3374,7 @@ mod tests {
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -3471,6 +3452,7 @@ mod tests {
             glycan_linkages: Default::default(),
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),

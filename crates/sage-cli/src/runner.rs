@@ -2235,6 +2235,7 @@ impl Runner {
             glyco_engine.peptides.len(),
             run_time_sec,
             &tsv_sha256,
+            &glyco_engine.library_report,
         )?;
         self.parameters.output_paths.push(meta_path);
 
@@ -2634,6 +2635,7 @@ impl Runner {
         sequon_peptides: usize,
         elapsed_sec: f64,
         tsv_sha256: &str,
+        library_report: &sage_core::glycan::library::LibraryLoadReport,
     ) -> anyhow::Result<Url> {
         let path = self.make_path("run_metadata.json");
         let uniq_peptides: HashSet<&str> = psms.iter().map(|p| p.peptide.as_str()).collect();
@@ -2710,10 +2712,10 @@ impl Runner {
         };
 
         let glycan_params = self.parameters.glycan.as_ref().unwrap();
-        let meta = serde_json::json!({
+        let mut meta = serde_json::json!({
             "engine": format!("Sage-Glycoproteomics v{} (Native Rust Binary)", env!("CARGO_PKG_VERSION")),
             "author": "Richard David Shipman III",
-            "ai_agent": "Google Antigravity (Gemini 4 Hydrogen Medium, Gemini Helium Medium)",
+            "ai_agent": "Google Antigravity (Gemini 4 Hydrogen Medium, Gemini Helium Medium), Google Orchestrator (Gemini Neon High)",
             "raw_files": filenames,
             "fasta_path": self.parameters.database.fasta,
             "fragmentation_mode": format!("{:?}", glycan_params.fragmentation_mode).to_lowercase(),
@@ -2752,6 +2754,28 @@ impl Runner {
             "spectra_per_sec": (total_ms2_scans as f64 / elapsed_sec.max(0.01)).round(),
             "tsv_sha256": tsv_sha256,
         });
+        if let Some(obj) = meta.as_object_mut() {
+            obj.insert(
+                "glycan_library_resolved_source".to_string(),
+                serde_json::json!(library_report.resolved_source),
+            );
+            obj.insert(
+                "glycan_library_sha256".to_string(),
+                serde_json::json!(library_report.sha256),
+            );
+            obj.insert(
+                "glycan_library_rows".to_string(),
+                serde_json::json!(library_report.target_count + library_report.entrapment_count),
+            );
+            obj.insert(
+                "glycan_library_tokens_present".to_string(),
+                serde_json::json!(library_report.tokens_present),
+            );
+            obj.insert(
+                "glycan_library_warnings".to_string(),
+                serde_json::json!(library_report.warnings),
+            );
+        }
 
         let bytes = serde_json::to_vec_pretty(&meta)?;
         sage_cloudpath::write_bytes_sync(&path, bytes)?;
