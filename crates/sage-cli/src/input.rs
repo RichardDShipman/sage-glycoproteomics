@@ -235,7 +235,7 @@ pub struct GlycanOptions {
     pub oxonium_triage: Option<bool>,
     /// False discovery rate threshold for intact glycopeptides
     pub fdr_threshold: Option<f64>,
-    /// Ion mobility tolerance for timsTOF 1/K0 de-chimerization [V*s/cm^2]
+    /// [EXPERIMENTAL] Ion mobility tolerance for timsTOF 1/K0 de-chimerization [V*s/cm^2]
     pub tolerance_1_k0: Option<f64>,
     /// Target glycan composition library name or static TSV path
     pub library: Option<String>,
@@ -245,13 +245,13 @@ pub struct GlycanOptions {
     /// Structured glycan library config (preset, path, sha256, include_entrapment)
     #[serde(default)]
     pub glycan_library: Option<sage_core::glycan::library::GlycanLibraryConfig>,
-    /// Enable Workstream E sialic-acid loss hypotheses (composition - k*NeuAc, k=1,2)
+    /// [EXPERIMENTAL] Enable Workstream E sialic-acid loss hypotheses (composition - k*NeuAc, k=1,2)
     #[serde(default)]
     pub allow_sialic_loss: Option<bool>,
-    /// Allow truncated N-glycan stubs (`Hex < 3` or `HexNAc < 2`) in NLinked mode
+    /// [EXPERIMENTAL] Allow truncated N-glycan stubs (`Hex < 3` or `HexNAc < 2`) in NLinked mode
     #[serde(default)]
     pub allow_truncated_n_core: Option<bool>,
-    /// Enable Pass-2 open-delta search on unidentified oxonium-positive spectra
+    /// [EXPERIMENTAL] Enable Pass-2 open-delta search on unidentified oxonium-positive spectra
     #[serde(default)]
     pub open_delta_search: Option<bool>,
     /// Open-delta search mass window [Da]
@@ -260,10 +260,10 @@ pub struct GlycanOptions {
     /// Allow Neu5Gc-containing compositions as biological targets (default: true)
     #[serde(default)]
     pub allow_neugc: Option<bool>,
-    /// Maximum glycans per peptide (default: 1; >=2 warns about increased search time)
+    /// [EXPERIMENTAL] Maximum glycans per peptide (default: 1; >=2 enables multi-glycosite pairing and warns)
     #[serde(default)]
     pub max_glycans: Option<u8>,
-    /// Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: false)
+    /// [EXPERIMENTAL] Search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site macro-occupancy (default: false)
     #[serde(default)]
     pub include_unoccupied: Option<bool>,
 }
@@ -320,12 +320,7 @@ impl From<GlycanOptions> for sage_core::glycan::GlycanSearchParameters {
             max_glycans: value.max_glycans.unwrap_or(default.max_glycans).clamp(1, 3),
             include_unoccupied: value.include_unoccupied.unwrap_or(default.include_unoccupied),
         };
-        if params.max_glycans >= 2 {
-            log::warn!(
-                "glycan.max_glycans={} (>= 2) enables [EXPERIMENTAL] combinatorial multi-glycosite pairing and will significantly increase search time!",
-                params.max_glycans
-            );
-        }
+        params.log_experimental_warnings();
         if params.min_oxonium_intensity > 0.10 {
             log::warn!("glycan.min_oxonium_intensity is higher than recommended (0.01-0.05)");
         }

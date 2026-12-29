@@ -2786,6 +2786,18 @@ impl Runner {
                 }),
             );
             obj.insert("fdr_audit".to_string(), serde_json::json!(fdr_audit));
+            obj.insert(
+                "experimental_features_active".to_string(),
+                serde_json::json!(glycan_params.experimental_features_active()),
+            );
+            obj.insert(
+                "experimental_columns_advisory".to_string(),
+                serde_json::json!([
+                    "fucosylation_isomer",
+                    "oxonium_isomer_ratio",
+                    "hexnac_isomer"
+                ]),
+            );
         }
 
         let bytes = serde_json::to_vec_pretty(&meta)?;

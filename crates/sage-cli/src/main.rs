@@ -93,13 +93,13 @@ fn main() -> anyhow::Result<()> {
             Arg::new("fragmentation")
                 .long("fragmentation")
                 .value_parser(clap::builder::NonEmptyStringValueParser::new())
-                .help("Dissociation mode for glycopeptide scoring: hcd, sce_hcd, cid, etd, ai_etd, ethcd, timstof_pasef, or auto"),
+                .help("Dissociation mode for glycopeptide scoring: hcd, sce_hcd, cid, etd, ethcd, or [EXPERIMENTAL] ai_etd, timstof_pasef, auto"),
         )
         .arg(
             Arg::new("tolerance-1-k0")
                 .long("tolerance-1-k0")
                 .value_parser(value_parser!(f64))
-                .help("Ion mobility 1/K0 tolerance window [V*s/cm^2] for timsTOF-PASEF 4D de-chimerization (default: 0.05)"),
+                .help("[EXPERIMENTAL] Ion mobility 1/K0 tolerance window [V*s/cm^2] for timsTOF-PASEF 4D de-chimerization (default: 0.05)"),
         )
         .arg(
             Arg::new("glycan-db")
@@ -131,7 +131,7 @@ fn main() -> anyhow::Result<()> {
             Arg::new("no-include-unoccupied")
                 .long("no-include-unoccupied")
                 .action(clap::ArgAction::SetTrue)
-                .help("Skip base Sage unoccupied-peptide search and site_occupancy_summary.csv (enabled by default in --glycan mode)"),
+                .help("[EXPERIMENTAL] Disable base Sage unoccupied-peptide search and site_occupancy_summary.csv (off by default in --glycan mode)"),
         )
         .arg(
             Arg::new("disable-telemetry")

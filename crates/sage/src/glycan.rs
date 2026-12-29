@@ -162,6 +162,45 @@ impl Default for GlycanSearchParameters {
     }
 }
 
+impl GlycanSearchParameters {
+    /// Return canonical labels for all `[EXPERIMENTAL]` features enabled by these parameters.
+    /// Defaults must leave this list empty so no experimental feature is silently active.
+    pub fn experimental_features_active(&self) -> Vec<&'static str> {
+        let mut active = Vec::new();
+        if self.max_glycans >= 2 {
+            active.push("max_glycans>=2");
+        }
+        if self.open_delta_search {
+            active.push("open_delta_search");
+        }
+        if self.allow_sialic_loss {
+            active.push("allow_sialic_loss");
+        }
+        if self.allow_truncated_n_core {
+            active.push("allow_truncated_n_core");
+        }
+        if self.include_unoccupied {
+            active.push("include_unoccupied");
+        }
+        match self.fragmentation_mode {
+            DissociationMode::TimsTofPasef => active.push("fragmentation_mode:timstof_pasef"),
+            DissociationMode::AiEtd => active.push("fragmentation_mode:ai_etd"),
+            DissociationMode::Auto => active.push("fragmentation_mode:auto"),
+            _ => {}
+        }
+        active
+    }
+
+    /// Log a clear `[EXPERIMENTAL]` warning for each active experimental feature.
+    pub fn log_experimental_warnings(&self) {
+        for feat in self.experimental_features_active() {
+            log::warn!(
+                "[EXPERIMENTAL] glycan feature '{feat}' is enabled; output requires written promotion criteria and PI approval before default-on use."
+            );
+        }
+    }
+}
+
 /// Representation of an intact N- or O-glycan monosaccharide composition.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GlycanComposition {
@@ -3601,5 +3640,47 @@ mod tests {
         let o6 = o_eng.search_spectrum(&glcnac_spec, "t.mgf");
         assert_eq!(o6.gate, unassigned::EarlyGateOutcome::OLinkedGlcNacDominantSkip);
         assert!(o6.evidence.is_none());
+    }
+
+    #[test]
+    fn test_experimental_features_default_off_and_reported() {
+        let default_params = GlycanSearchParameters::default();
+        assert!(
+            default_params.experimental_features_active().is_empty(),
+            "defaults must keep all experimental features off"
+        );
+
+        let all_on = GlycanSearchParameters {
+            max_glycans: 2,
+            open_delta_search: true,
+            allow_sialic_loss: true,
+            allow_truncated_n_core: true,
+            include_unoccupied: true,
+            fragmentation_mode: DissociationMode::TimsTofPasef,
+            ..Default::default()
+        };
+        let active = all_on.experimental_features_active();
+        for expected in [
+            "max_glycans>=2",
+            "open_delta_search",
+            "allow_sialic_loss",
+            "allow_truncated_n_core",
+            "include_unoccupied",
+            "fragmentation_mode:timstof_pasef",
+        ] {
+            assert!(active.contains(&expected), "missing {expected} in {active:?}");
+        }
+
+        let ai_etd = GlycanSearchParameters {
+            fragmentation_mode: DissociationMode::AiEtd,
+            ..Default::default()
+        };
+        assert_eq!(ai_etd.experimental_features_active(), vec!["fragmentation_mode:ai_etd"]);
+
+        let auto_mode = GlycanSearchParameters {
+            fragmentation_mode: DissociationMode::Auto,
+            ..Default::default()
+        };
+        assert_eq!(auto_mode.experimental_features_active(), vec!["fragmentation_mode:auto"]);
     }
 }
