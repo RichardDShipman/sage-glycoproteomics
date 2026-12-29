@@ -119,7 +119,15 @@ fn main() -> anyhow::Result<()> {
             Arg::new("write-matched-ions")
                 .long("write-matched-ions")
                 .action(clap::ArgAction::SetTrue)
+                .conflicts_with("no-write-matched-ions")
                 .help("Write per-ion matched fragment series table (`results.sage_glycoproteomics.matched_ions.tsv`)"),
+        )
+        .arg(
+            Arg::new("no-write-matched-ions")
+                .long("no-write-matched-ions")
+                .action(clap::ArgAction::SetTrue)
+                .conflicts_with("write-matched-ions")
+                .help("Disable writing per-ion matched fragment series table"),
         )
         .arg(
             Arg::new("max-glycans")
@@ -128,10 +136,18 @@ fn main() -> anyhow::Result<()> {
                 .help("Maximum glycans per peptide (default: 1; >=2 enables [EXPERIMENTAL] multi-glycosite pairing and increases search time)"),
         )
         .arg(
+            Arg::new("include-unoccupied")
+                .long("include-unoccupied")
+                .action(clap::ArgAction::SetTrue)
+                .conflicts_with("no-include-unoccupied")
+                .help("[EXPERIMENTAL] Also search oxonium-negative / unmatched spectra with base Sage for unoccupied peptides and site_occupancy_summary.csv (default: off)"),
+        )
+        .arg(
             Arg::new("no-include-unoccupied")
                 .long("no-include-unoccupied")
                 .action(clap::ArgAction::SetTrue)
-                .help("[EXPERIMENTAL] Disable base Sage unoccupied-peptide search and site_occupancy_summary.csv (off by default in --glycan mode)"),
+                .conflicts_with("include-unoccupied")
+                .help("Disable base Sage unoccupied-peptide search and site_occupancy_summary.csv (already off by default in --glycan mode)"),
         )
         .arg(
             Arg::new("disable-telemetry")

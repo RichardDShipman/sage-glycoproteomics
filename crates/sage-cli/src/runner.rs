@@ -2831,9 +2831,13 @@ impl Runner {
             obj.insert(
                 "effective_config".to_string(),
                 serde_json::json!({
+                    "output_directory": self.parameters.output_directory.as_str(),
                     "precursor_tol": self.parameters.precursor_tol,
                     "fragment_tol": self.parameters.fragment_tol,
                     "isotope_errors": self.parameters.isotope_errors,
+                    "min_peaks": self.parameters.min_peaks,
+                    "max_peaks": self.parameters.max_peaks,
+                    "precursor_charge": self.parameters.precursor_charge,
                     "deisotope": self.parameters.deisotope,
                     "write_matched_ions": self.parameters.write_matched_ions,
                     "contaminant_fasta": self.parameters.contaminant_fasta,

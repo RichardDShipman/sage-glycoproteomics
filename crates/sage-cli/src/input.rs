@@ -53,7 +53,6 @@ pub struct Search {
     pub contaminant_fasta: Option<String>,
     #[serde(default)]
     pub contaminant_tag: String,
-    #[serde(skip_serializing)]
     pub write_matched_ions: bool,
 
     pub score_type: ScoreType,
@@ -308,6 +307,7 @@ impl From<GlycanOptions> for sage_core::glycan::GlycanSearchParameters {
             fdr_threshold: value.fdr_threshold.unwrap_or(default.fdr_threshold),
             tolerance_1_k0: value.tolerance_1_k0.unwrap_or(default.tolerance_1_k0),
             precursor_tol_ppm: default.precursor_tol_ppm,
+            precursor_tol_da: default.precursor_tol_da,
             fragment_tol_ppm: default.fragment_tol_ppm,
             fragment_tol_da: default.fragment_tol_da,
             library: value.database.or(value.library).unwrap_or(default.library),
@@ -317,7 +317,7 @@ impl From<GlycanOptions> for sage_core::glycan::GlycanSearchParameters {
             open_delta_search: value.open_delta_search.unwrap_or(default.open_delta_search),
             open_delta_window_da: value.open_delta_window_da.unwrap_or(default.open_delta_window_da),
             allow_neugc: value.allow_neugc.unwrap_or(default.allow_neugc),
-            max_glycans: value.max_glycans.unwrap_or(default.max_glycans).clamp(1, 3),
+            max_glycans: value.max_glycans.unwrap_or(default.max_glycans),
             include_unoccupied: value.include_unoccupied.unwrap_or(default.include_unoccupied),
         };
         params.log_experimental_warnings();
@@ -399,9 +399,18 @@ impl Input {
             input.write_matched_ions = Some(true);
         }
 
+        if let Some(true) = matches.get_one::<bool>("no-write-matched-ions").copied() {
+            input.write_matched_ions = Some(false);
+        }
+
         if let Some(max_g) = matches.get_one::<u8>("max-glycans").copied() {
             let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
             gly.max_glycans = Some(max_g);
+        }
+
+        if let Some(true) = matches.get_one::<bool>("include-unoccupied").copied() {
+            let gly = input.glycan.get_or_insert_with(GlycanOptions::default);
+            gly.include_unoccupied = Some(true);
         }
 
         if let Some(true) = matches.get_one::<bool>("no-include-unoccupied").copied() {
@@ -549,6 +558,10 @@ impl Input {
 
         let score_type = self.score_type.unwrap_or(ScoreType::SageHyperScore);
 
+        if let Some(ref g) = self.glycan {
+            validate_glycan_options(g)?;
+        }
+
         Ok(Search {
             version: clap::crate_version!().into(),
             database,
@@ -582,8 +595,18 @@ impl Input {
             score_type,
             glycan: self.glycan.map(|g| {
                 let mut gp: sage_core::glycan::GlycanSearchParameters = g.into();
-                if let sage_core::mass::Tolerance::Ppm(lo, hi) = self.precursor_tol {
-                    gp.precursor_tol_ppm = (lo.abs().max(hi.abs())) as f64;
+                match self.precursor_tol {
+                    sage_core::mass::Tolerance::Ppm(lo, hi) => {
+                        gp.precursor_tol_ppm = (lo.abs().max(hi.abs())) as f64;
+                        gp.precursor_tol_da = None;
+                    }
+                    sage_core::mass::Tolerance::Da(lo, hi) => {
+                        gp.precursor_tol_da = Some((lo.abs().max(hi.abs())) as f64);
+                    }
+                    sage_core::mass::Tolerance::Pct(lo, hi) => {
+                        gp.precursor_tol_ppm = ((lo.abs().max(hi.abs())) as f64) * 1e4;
+                        gp.precursor_tol_da = None;
+                    }
                 }
                 match self.fragment_tol {
                     sage_core::mass::Tolerance::Ppm(lo, hi) => {
@@ -702,13 +725,13 @@ mod test {
                 "max_variable_mods": 1,
                 "decoy_tag": "rev_",
                 "generate_decoys": true,
-                "fasta": "tests/Q99536.fasta"
+                "fasta": "../../tests/Q99536.fasta"
             },
             "precursor_tol": {"ppm": [-10.0, 10.0]},
             "fragment_tol": {"ppm": [-20.0, 20.0]},
             "isotope_errors": [-1, 1],
             "deisotope": true,
-            "mzml_paths": ["tests/LQSRPAAPPAPGPGQLTLR.mzML"],
+            "mzml_paths": ["../../tests/LQSRPAAPPAPGPGQLTLR.mzML"],
             "glycan": {
                 "mode": "both",
                 "fragmentation_mode": "hcd",
@@ -771,6 +794,113 @@ mod test {
         let parsed = Input::from_json_value(cfg).expect("valid config must deserialize");
         assert!(parsed.glycan.is_some());
     }
+
+    #[test]
+    fn test_precursor_tol_da_and_pct_propagate() {
+        let mut cfg_da = minimal_valid_config();
+        cfg_da["precursor_tol"] = serde_json::json!({"da": [-0.02, 0.02]});
+        let s_da = Input::from_json_value(cfg_da).unwrap().build().unwrap();
+        let gp_da = s_da.glycan.unwrap();
+        assert!((gp_da.precursor_tol_da.unwrap() - 0.02).abs() < 1e-6);
+
+        let mut cfg_pct = minimal_valid_config();
+        cfg_pct["precursor_tol"] = serde_json::json!({"pct": [-0.002, 0.002]});
+        let s_pct = Input::from_json_value(cfg_pct).unwrap().build().unwrap();
+        let gp_pct = s_pct.glycan.unwrap();
+        assert!(gp_pct.precursor_tol_da.is_none());
+        assert!((gp_pct.precursor_tol_ppm - 20.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_max_glycans_out_of_range_fails_loud() {
+        for bad in [0u8, 4u8] {
+            let mut cfg = minimal_valid_config();
+            cfg["glycan"]["max_glycans"] = serde_json::json!(bad);
+            let err = Input::from_json_value(cfg)
+                .unwrap()
+                .build()
+                .err()
+                .expect("must fail loud without clamping")
+                .to_string();
+            assert!(err.contains("max_glycans"), "{err}");
+        }
+    }
+
+    #[test]
+    fn test_glycan_numeric_ranges_validated() {
+        let mut cfg = minimal_valid_config();
+        cfg["glycan"]["fdr_threshold"] = serde_json::json!(0.0);
+        assert!(Input::from_json_value(cfg).unwrap().build().is_err());
+
+        let mut cfg2 = minimal_valid_config();
+        cfg2["glycan"]["min_oxonium_intensity"] = serde_json::json!(1.5);
+        assert!(Input::from_json_value(cfg2).unwrap().build().is_err());
+
+        let mut cfg3 = minimal_valid_config();
+        cfg3["glycan"]["tolerance_1_k0"] = serde_json::json!(0.0);
+        assert!(Input::from_json_value(cfg3).unwrap().build().is_err());
+
+        let mut cfg4 = minimal_valid_config();
+        cfg4["glycan"]["open_delta_window_da"] = serde_json::json!(-10.0);
+        assert!(Input::from_json_value(cfg4).unwrap().build().is_err());
+    }
+
+    #[test]
+    fn test_write_matched_ions_false_propagates_and_serializes() {
+        let mut cfg = minimal_valid_config();
+        cfg["write_matched_ions"] = serde_json::json!(false);
+        let search = Input::from_json_value(cfg).unwrap().build().unwrap();
+        assert!(!search.write_matched_ions);
+        let serialized = serde_json::to_value(&search).unwrap();
+        assert_eq!(serialized["write_matched_ions"], serde_json::json!(false));
+    }
+}
+
+/// Validate numeric bounds on `GlycanOptions` before conversion (fail loud, never clamp silently).
+pub fn validate_glycan_options(g: &GlycanOptions) -> anyhow::Result<()> {
+    if let Some(mg) = g.max_glycans {
+        ensure!(
+            (1..=3).contains(&mg),
+            "glycan.max_glycans must be in 1..=3, got {mg}"
+        );
+    }
+    if let Some(fdr) = g.fdr_threshold {
+        ensure!(
+            fdr.is_finite() && fdr > 0.0 && fdr <= 1.0,
+            "glycan.fdr_threshold must be finite and in (0.0, 1.0], got {fdr}"
+        );
+    }
+    if let Some(ox) = g.min_oxonium_intensity {
+        ensure!(
+            ox.is_finite() && (0.0..=1.0).contains(&ox),
+            "glycan.min_oxonium_intensity must be finite and in [0.0, 1.0], got {ox}"
+        );
+    }
+    if let Some(k0) = g.tolerance_1_k0 {
+        ensure!(
+            k0.is_finite() && k0 > 0.0,
+            "glycan.tolerance_1_k0 must be finite and > 0.0, got {k0}"
+        );
+    }
+    if let Some(win) = g.open_delta_window_da {
+        ensure!(
+            win.is_finite() && win > 0.0,
+            "glycan.open_delta_window_da must be finite and > 0.0, got {win}"
+        );
+    }
+    if let Some(fs) = g.min_fragment_score {
+        ensure!(
+            fs.is_finite() && fs >= 0.0,
+            "glycan.min_fragment_score must be finite and >= 0.0, got {fs}"
+        );
+    }
+    if let Some(ts) = g.min_total_score {
+        ensure!(
+            ts.is_finite() && ts >= 0.0,
+            "glycan.min_total_score must be finite and >= 0.0, got {ts}"
+        );
+    }
+    Ok(())
 }
 
 fn check_allowed_keys(

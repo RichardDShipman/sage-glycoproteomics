@@ -77,6 +77,9 @@ pub struct GlycanSearchParameters {
     /// Dynamic precursor mass tolerance in ppm (wired from JSON config, FR-GS-15)
     #[serde(default = "default_precursor_tol_ppm")]
     pub precursor_tol_ppm: f64,
+    /// Optional absolute precursor mass tolerance in Da (when `precursor_tol` is configured in Da)
+    #[serde(default)]
+    pub precursor_tol_da: Option<f64>,
     /// Dynamic fragment mass tolerance in ppm (wired from JSON config, FR-GS-15)
     #[serde(default = "default_fragment_tol_ppm")]
     pub fragment_tol_ppm: f64,
@@ -148,6 +151,7 @@ impl Default for GlycanSearchParameters {
             fdr_threshold: 0.01,
             tolerance_1_k0: 0.05,
             precursor_tol_ppm: 10.0,
+            precursor_tol_da: None,
             fragment_tol_ppm: 20.0,
             fragment_tol_da: None,
             library: "default".to_string(),
@@ -1747,7 +1751,10 @@ impl RustGlycoSearchEngine {
             if neutral_mass < 900.0 || neutral_mass > 7500.0 {
                 continue;
             }
-            let prec_tol_da = (neutral_mass * prec_ppm * 1e-6).max(0.005);
+            let prec_tol_da = self
+                .params
+                .precursor_tol_da
+                .unwrap_or_else(|| (neutral_mass * prec_ppm * 1e-6).max(0.005));
             let screen_tol = prec_tol_da + frag_tol;
 
             let y_charges: &[u8] = if charge >= 3 { &[1, 2, 3] } else { &[1, 2] };
