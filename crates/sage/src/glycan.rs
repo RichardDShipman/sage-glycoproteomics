@@ -13,6 +13,7 @@ pub mod fdr;
 pub mod library;
 pub mod localization;
 pub mod open_search;
+pub mod preflight;
 pub mod scoring;
 pub mod substituents;
 pub mod triage;

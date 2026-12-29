@@ -32,6 +32,7 @@ pub struct Runner {
     start: Instant,
     /// Total MS2 spectra searched (summed over all chunks), reported in telemetry
     spectra_searched: AtomicUsize,
+    preflight_estimate: Option<sage_core::glycan::preflight::PreflightEstimate>,
 }
 
 #[derive(Default)]
@@ -156,6 +157,58 @@ impl Runner {
             }
         }
 
+        // Pre-flight digestion & memory budget check prior to allocating peptide/fragment arrays (T11)
+        let preflight_estimate = if let Some(ref g) = parameters.glycan {
+            use sysinfo::SystemExt;
+            let budget_mb = std::env::var("SAGE_GLYCO_MEMORY_BUDGET_MB")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|&mb| mb > 0)
+                .unwrap_or_else(|| {
+                    let mut sys = sysinfo::System::new();
+                    sys.refresh_memory();
+                    let total_mb = sys.total_memory() / (1024 * 1024);
+                    (total_mb.saturating_mul(75) / 100).max(4096)
+                });
+            let stats = sage_core::glycan::preflight::ProteomeStats::from_fasta(&fasta);
+            let estimate = sage_core::glycan::preflight::estimate_search_budget(
+                &stats,
+                &parameters.database,
+                g,
+                budget_mb,
+            );
+            match estimate.verdict {
+                sage_core::glycan::preflight::PreflightVerdict::Refuse => {
+                    return Err(anyhow::anyhow!(
+                        "{}",
+                        estimate
+                            .reason
+                            .unwrap_or_else(|| "Pre-flight search budget exceeded".to_string())
+                    ));
+                }
+                sage_core::glycan::preflight::PreflightVerdict::Warn => {
+                    log::warn!(
+                        "{}",
+                        estimate
+                            .reason
+                            .as_deref()
+                            .unwrap_or("Pre-flight budget warning")
+                    );
+                }
+                sage_core::glycan::preflight::PreflightVerdict::Pass => {
+                    info!(
+                        "pre-flight estimate: ~{} peptides, ~{} MB peak RSS (budget {} MB)",
+                        estimate.estimated_digested_peptides,
+                        estimate.estimated_peak_rss_mb,
+                        estimate.memory_budget_mb
+                    );
+                }
+            }
+            Some(estimate)
+        } else {
+            None
+        };
+
         let database = if parameters.glycan.as_ref().map(|g| !g.include_unoccupied).unwrap_or(false) {
             let peptides = parameters.database.digest(&fasta);
             IndexedDatabase {
@@ -189,6 +242,7 @@ impl Runner {
                             parameters: parameters.clone(),
                             start,
                             spectra_searched: AtomicUsize::new(0),
+                            preflight_estimate: None,
                         };
                         let peptides = mini_runner.prefilter_peptides(parallel, fasta);
                         parameters.database.clone().build_from_peptides(peptides)
@@ -221,6 +275,7 @@ impl Runner {
             parameters,
             start,
             spectra_searched: AtomicUsize::new(0),
+            preflight_estimate,
         })
     }
 
@@ -2798,6 +2853,20 @@ impl Runner {
                     "hexnac_isomer"
                 ]),
             );
+            if let Some(ref pf) = self.preflight_estimate {
+                obj.insert("preflight_estimate".to_string(), serde_json::json!(pf));
+            }
+            let peak_rss_mb = {
+                use sysinfo::{PidExt, ProcessExt, SystemExt};
+                let pid = sysinfo::Pid::from_u32(std::process::id());
+                let mut sys = sysinfo::System::new();
+                sys.refresh_process(pid);
+                sys.process(pid)
+                    .map(|p| (p.memory() as f64) / (1024.0 * 1024.0))
+                    .map(|mb| (mb * 100.0).round() / 100.0)
+                    .unwrap_or(0.0)
+            };
+            obj.insert("peak_rss_mb".to_string(), serde_json::json!(peak_rss_mb));
         }
 
         let bytes = serde_json::to_vec_pretty(&meta)?;
