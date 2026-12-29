@@ -232,7 +232,10 @@ pub fn localize_glycosite(
 
     let is_etd_like = matches!(
         active_mode,
-        DissociationMode::Ethcd | DissociationMode::Etd | DissociationMode::AiEtd
+        DissociationMode::Ethcd
+            | DissociationMode::Etcid
+            | DissociationMode::Etd
+            | DissociationMode::AiEtd
     );
 
     let mut site_scores: Vec<(f64, usize)> = Vec::with_capacity(sites.len());

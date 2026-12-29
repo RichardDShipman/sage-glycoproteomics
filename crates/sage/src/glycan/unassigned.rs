@@ -195,7 +195,7 @@ impl FragmentFamilies {
         };
 
         let oxonium_observable = match mode {
-            DissociationMode::Etd | DissociationMode::AiEtd => false,
+            DissociationMode::Etd | DissociationMode::AiEtd | DissociationMode::Etcid => false,
             DissociationMode::Cid => !ion_trap_low_mass_cutoff,
             DissociationMode::Hcd
             | DissociationMode::SceHcd
@@ -209,6 +209,7 @@ impl FragmentFamilies {
             | DissociationMode::SceHcd
             | DissociationMode::Cid
             | DissociationMode::Ethcd
+            | DissociationMode::Etcid
             | DissociationMode::TimsTofPasef
             | DissociationMode::Auto => true,
         };
@@ -217,6 +218,7 @@ impl FragmentFamilies {
             DissociationMode::Etd
                 | DissociationMode::AiEtd
                 | DissociationMode::Ethcd
+                | DissociationMode::Etcid
                 | DissociationMode::Auto
         );
 
@@ -985,5 +987,24 @@ mod tests {
         assert_eq!(GlycanTier::parse_str("g1").unwrap(), GlycanTier::G1);
         assert_eq!(GlycanTier::parse_str("G3").unwrap(), GlycanTier::G3);
         assert!(GlycanTier::parse_str("G9").is_err());
+    }
+
+    #[test]
+    fn test_etcid_observability_marks_oxonium_not_observable() {
+        let fams = FragmentFamilies::resolve_for_regime(
+            DissociationMode::Etcid,
+            false,
+            false,
+            false,
+            true,
+            false,
+            true,
+            false,
+        );
+        assert_eq!(fams.oxonium_b, SignalObservability::NotObservable);
+        assert_eq!(fams.oxonium_b.as_tsv_presence(), "");
+        assert_eq!(fams.peptide_by, SignalObservability::Absent);
+        assert_eq!(fams.peptide_cz, SignalObservability::Observed);
+        assert_eq!(fams.neutral_losses, SignalObservability::Observed);
     }
 }

@@ -1607,10 +1607,13 @@ impl RustGlycoSearchEngine {
         } else {
             peaks.clone()
         };
-        // In ETD/EThcD/AI-ETD, exclude unfragmented & charge-reduced precursors from c/z base_intensity
+        // In ETD/EThcD/ETciD/AI-ETD, exclude unfragmented & charge-reduced precursors from c/z base_intensity
         let etd_base_intensity = if matches!(
             active_mode,
-            DissociationMode::Etd | DissociationMode::Ethcd | DissociationMode::AiEtd
+            DissociationMode::Etd
+                | DissociationMode::Ethcd
+                | DissociationMode::Etcid
+                | DissociationMode::AiEtd
         ) {
             let mut max_frag = 0.0_f64;
             for &(mz, inten) in &peaks {
@@ -1681,7 +1684,10 @@ impl RustGlycoSearchEngine {
             / base_intensity;
 
         let is_oxonium_positive = match active_mode {
-            DissociationMode::Etd | DissociationMode::AiEtd | DissociationMode::Cid => true,
+            DissociationMode::Etd
+            | DissociationMode::AiEtd
+            | DissociationMode::Etcid
+            | DissociationMode::Cid => true,
             DissociationMode::Ethcd => ox_quiet_count >= 1 || ox_int_frac >= 0.004,
             DissociationMode::TimsTofPasef => ox_count >= 1,
             _ => ox_count >= 2,
@@ -1715,7 +1721,10 @@ impl RustGlycoSearchEngine {
             filtered.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
             peaks = filtered;
         }
-        let ox_diag_mode = active_mode != DissociationMode::Cid && active_mode != DissociationMode::Etd;
+        let ox_diag_mode = !matches!(
+            active_mode,
+            DissociationMode::Cid | DissociationMode::Etd | DissociationMode::Etcid
+        );
         let (ox_iso_ratio_spec, ox_iso_lbl_spec) = Self::compute_oxonium_isomer_ratio(&peaks, frag_ppm);
         // In standalone o_linked mode on oxonium-diagnostic spectra, skip strongly GlcNAc-dominant
         // (N-linked) spectra so unclaimed N-glycopeptides do not flood the S/T target/decoy pool.
@@ -1791,6 +1800,7 @@ impl RustGlycoSearchEngine {
                     | DissociationMode::Etd
                     | DissociationMode::AiEtd
                     | DissociationMode::Ethcd
+                    | DissociationMode::Etcid
             ) && y_votes.iter().any(|v| v.votes >= y_vote_min);
 
             for (glycan_idx, (glycan, glycan_mass, glycan_str, glycan_class, glycan_role)) in
@@ -1840,11 +1850,14 @@ impl RustGlycoSearchEngine {
                         continue;
                     }
 
-                // Fast triangle-inequality Y-ion screen before peptide lookup (bypassed for ETD/AI-ETD/EThcD or when require_core_fragments=false)
+                // Fast triangle-inequality Y-ion screen before peptide lookup (bypassed for ETD/AI-ETD/EThcD/ETciD or when require_core_fragments=false)
                 let mut has_core_signal = !self.params.require_core_fragments
                     || matches!(
                         active_mode,
-                        DissociationMode::Etd | DissociationMode::AiEtd | DissociationMode::Ethcd
+                        DissociationMode::Etd
+                            | DissociationMode::AiEtd
+                            | DissociationMode::Ethcd
+                            | DissociationMode::Etcid
                     );
                 if !has_core_signal {
                     for &(_iso_rung, iso_shift) in &iso_pairs {
@@ -1984,17 +1997,20 @@ impl RustGlycoSearchEngine {
                                     frag_score += 6.0 * (1.0 + (inten / base_intensity * 100.0).ln_1p());
                                 }
                             }
-                        } else if active_mode == DissociationMode::Ethcd
-                            || active_mode == DissociationMode::Etd
-                            || active_mode == DissociationMode::AiEtd
-                        {
+                        } else if matches!(
+                            active_mode,
+                            DissociationMode::Ethcd
+                                | DissociationMode::Etcid
+                                | DissociationMode::Etd
+                                | DissociationMode::AiEtd
+                        ) {
                             let cz_frags = glycan.theoretical_cz_glyco_ions(&pep.sequence, pep.site_index);
                             for frag in &cz_frags {
                                 let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
                                 if inten > 0.0 {
                                     matched_y += 1;
                                     cz_matched += 1;
-                                    // FR-GS-32: Boost c/z and c/z+HexNAc backbone weights under EThcD/ETD/AI-ETD
+                                    // FR-GS-32: Boost c/z and c/z+HexNAc backbone weights under EThcD/ETciD/ETD/AI-ETD
                                     let inc = 18.0 * (1.0 + (inten / etd_base_intensity * 100.0).ln_1p());
                                     frag_score += inc;
                                     cz_score += inc;
@@ -2004,6 +2020,18 @@ impl RustGlycoSearchEngine {
                                             | GlycopeptideFragmentKind::RadicalZWithGlycan
                                     ) {
                                         cz_glyco_score += inc;
+                                    }
+                                }
+                            }
+                            if active_mode == DissociationMode::Etcid {
+                                let nl_frags = glycan.theoretical_neutral_loss_ions(
+                                    pep.mass + *glycan_mass,
+                                    charge,
+                                );
+                                for frag in &nl_frags {
+                                    let inten = Self::max_intensity_in_frag_tol(&peaks, frag.mz, frag_ppm, frag_tol_da_opt);
+                                    if inten > 0.0 {
+                                        frag_score += 6.0 * (1.0 + (inten / base_intensity * 100.0).ln_1p());
                                     }
                                 }
                             }
@@ -2076,7 +2104,10 @@ impl RustGlycoSearchEngine {
                         }
                         let cz_glyco_credit = if matches!(
                             active_mode,
-                            DissociationMode::Etd | DissociationMode::Ethcd | DissociationMode::AiEtd
+                            DissociationMode::Etd
+                                | DissociationMode::Ethcd
+                                | DissociationMode::Etcid
+                                | DissociationMode::AiEtd
                         ) {
                             0.5 * cz_glyco_score
                         } else {
@@ -2088,7 +2119,10 @@ impl RustGlycoSearchEngine {
                             && matched_y == 0
                             && !(matches!(
                                 active_mode,
-                                DissociationMode::Etd | DissociationMode::Ethcd | DissociationMode::AiEtd
+                                DissociationMode::Etd
+                                    | DissociationMode::Ethcd
+                                    | DissociationMode::Etcid
+                                    | DissociationMode::AiEtd
                             ) && cz_matched >= 2)
                         {
                             continue;
@@ -2315,7 +2349,7 @@ impl RustGlycoSearchEngine {
                                 score: (total_score * 100.0).round() / 100.0,
                                 delta_score: 0.0,
                                 discriminant_score: (total_score * 100.0).round() / 100.0,
-                                dissociation_mode: format!("{:?}", active_mode).to_lowercase(),
+                                dissociation_mode: active_mode.as_str().to_string(),
                                 fucosylation_isomer: isomer.to_string(),
                                 oxonium_isomer_ratio,
                                 hexnac_isomer: hexnac_isomer_lbl.to_string(),
@@ -2423,7 +2457,7 @@ impl RustGlycoSearchEngine {
                                     frag_score += 14.0 * (1.0 + (inten / base_intensity * 100.0).ln_1p());
                                 }
                             }
-                            if matched_y < 1 && !matches!(active_mode, DissociationMode::Etd | DissociationMode::AiEtd | DissociationMode::Ethcd) {
+                            if matched_y < 1 && !matches!(active_mode, DissociationMode::Etd | DissociationMode::AiEtd | DissociationMode::Ethcd | DissociationMode::Etcid) {
                                 continue;
                             }
                             let (by_score, by_matched) = Self::score_backbone_by_ions(
@@ -2511,7 +2545,7 @@ impl RustGlycoSearchEngine {
                                     score: (total_score * 100.0).round() / 100.0,
                                     delta_score: 0.0,
                                     discriminant_score: (total_score * 100.0).round() / 100.0,
-                                    dissociation_mode: format!("{:?}", active_mode).to_lowercase(),
+                                    dissociation_mode: active_mode.as_str().to_string(),
                                     fucosylation_isomer: "MultiGlycan".to_string(),
                                     oxonium_isomer_ratio: 0.0,
                                     hexnac_isomer: "Mixed".to_string(),
@@ -3682,6 +3716,91 @@ mod tests {
         let o6 = o_eng.search_spectrum(&glcnac_spec, "t.mgf");
         assert_eq!(o6.gate, unassigned::EarlyGateOutcome::OLinkedGlcNacDominantSkip);
         assert!(o6.evidence.is_none());
+    }
+
+    #[test]
+    fn test_etcid_identifies_cz_and_neutral_loss_without_oxonium() {
+        let pep_seq = "AANASK";
+        let pep_mass =
+            pep_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
+        let glycan = GlycanComposition::new(5, 2, 0, 0);
+        let glycan_mass = glycan.monoisotopic_mass();
+        let precursor_mz = ((pep_mass + glycan_mass) / 2.0 + 1.00727646677) as f32;
+
+        let cz_frags = glycan.theoretical_cz_glyco_ions(pep_seq, 2);
+        let nl_frags = glycan.theoretical_neutral_loss_ions(pep_mass + glycan_mass, 2);
+        let mut masses: Vec<f32> = cz_frags
+            .iter()
+            .take(4)
+            .chain(nl_frags.iter().take(2))
+            .map(|f| (f.mz - 1.0072765) as f32)
+            .collect();
+        while masses.len() < 8 {
+            masses.push(420.0 + (masses.len() as f32) * 55.0);
+        }
+        masses.sort_by(|a, b| a.total_cmp(b));
+
+        let spec = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "scan=etcid_1".to_string(),
+            file_id: 0,
+            scan_start_time: 10.0,
+            ion_injection_time: 1.0,
+            total_ion_current: 1000.0,
+            precursors: vec![crate::spectrum::Precursor {
+                mz: precursor_mz,
+                charge: Some(2),
+                intensity: Some(10000.0),
+                inverse_ion_mobility: None,
+                ..Default::default()
+            }],
+            masses,
+            intensities: vec![900.0; 8],
+            charges: vec![1; 8],
+            mobilities: vec![],
+        };
+
+        let engine = RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::NLinked,
+                fragmentation_mode: DissociationMode::Etcid,
+                oxonium_triage: true,
+                require_core_fragments: true,
+                min_fragment_score: 5.0,
+                min_total_score: 10.0,
+                precursor_tol_ppm: 15.0,
+                fragment_tol_ppm: 25.0,
+                ..Default::default()
+            },
+            glycans: vec![(
+                glycan,
+                glycan_mass,
+                "Hex(5)HexNAc(2)".to_string(),
+                "High-Mannose",
+                GlycanRole::Target,
+            )],
+            y_index: Default::default(),
+            glytoucan_map: Default::default(),
+            glycan_entries: Vec::new(),
+            glycan_linkages: Default::default(),
+            o_peptides: Default::default(),
+            multi_pairs: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
+            peptides: vec![IndexedGlycoPeptide {
+                mass: pep_mass,
+                sequence: pep_seq.to_string(),
+                proteins: "sp|P00001|TEST_HUMAN".to_string(),
+                decoy: false,
+                site_index: 2,
+            }],
+        };
+
+        let psm = engine
+            .search_spectrum(&spec, "etcid.mgf")
+            .psm
+            .expect("ETciD should match c/z + neutral-loss glycopeptide without oxonium ions");
+        assert_eq!(psm.dissociation_mode, "etcid");
+        assert_eq!(psm.peptide, "AANASK");
     }
 
     #[test]

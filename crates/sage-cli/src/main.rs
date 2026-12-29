@@ -93,7 +93,7 @@ fn main() -> anyhow::Result<()> {
             Arg::new("fragmentation")
                 .long("fragmentation")
                 .value_parser(clap::builder::NonEmptyStringValueParser::new())
-                .help("Dissociation mode for glycopeptide scoring: hcd, sce_hcd, cid, etd, ethcd, or [EXPERIMENTAL] ai_etd, timstof_pasef, auto"),
+                .help("Dissociation mode for glycopeptide scoring: hcd, sce_hcd, cid, etd, ethcd, etcid, or [EXPERIMENTAL] ai_etd, timstof_pasef, auto"),
         )
         .arg(
             Arg::new("tolerance-1-k0")

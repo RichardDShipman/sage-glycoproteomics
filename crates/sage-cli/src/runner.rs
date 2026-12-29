@@ -135,14 +135,15 @@ impl Runner {
         if let Some(ref g) = parameters.glycan {
             if g.include_unoccupied {
                 match g.fragmentation_mode {
-                    sage_core::glycan::DissociationMode::Ethcd => {
+                    sage_core::glycan::DissociationMode::Ethcd
+                    | sage_core::glycan::DissociationMode::Etcid => {
                         for k in [sage_core::ion_series::Kind::C, sage_core::ion_series::Kind::Z] {
                             if !parameters.database.ion_kinds.contains(&k) {
                                 parameters.database.ion_kinds.push(k);
                             }
                         }
                         info!(
-                            "include_unoccupied: auto-configured base Sage ion_kinds={:?} for EThcD",
+                            "include_unoccupied: auto-configured base Sage ion_kinds={:?} for EThcD/ETciD",
                             parameters.database.ion_kinds
                         );
                     }
@@ -2786,7 +2787,7 @@ impl Runner {
             "ai_agent": "Google Antigravity (Gemini 4 Hydrogen Medium, Gemini Helium Medium), Google Orchestrator (Gemini Neon High)",
             "raw_files": filenames,
             "fasta_path": self.parameters.database.fasta,
-            "fragmentation_mode": format!("{:?}", glycan_params.fragmentation_mode).to_lowercase(),
+            "fragmentation_mode": glycan_params.fragmentation_mode.as_str(),
             "glycan_mode": format!("{:?}", glycan_params.mode).to_lowercase(),
             "glycan_library": glycan_params.library,
             "fragment_tol_ppm": glycan_params.fragment_tol_ppm,

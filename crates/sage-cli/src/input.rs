@@ -220,7 +220,7 @@ impl From<QuantOptions> for QuantSettings {
 pub struct GlycanOptions {
     /// Target glycan linkage modality: "n_linked", "o_linked", or "both"
     pub mode: Option<sage_core::glycan::GlycanMode>,
-    /// Dissociation and fragmentation modality: "hcd", "cid", "etd", "ethcd", "timstof_pasef", or "auto"
+    /// Dissociation and fragmentation modality: "hcd", "sce_hcd", "cid", "etd", "ethcd", "etcid", "ai_etd", "timstof_pasef", or "auto"
     pub fragmentation_mode: Option<sage_core::glycan::DissociationMode>,
     /// Minimum relative oxonium ion intensity threshold (fraction of base peak, e.g. 0.02)
     pub min_oxonium_intensity: Option<f64>,
@@ -372,7 +372,7 @@ impl Input {
             let parsed_mode = sage_core::glycan::DissociationMode::from_str_mode(frag_mode_str)
                 .with_context(|| {
                     format!(
-                        "Invalid `--fragmentation` mode `{}`. Valid modes: hcd, sce_hcd, cid, etd, ai_etd, ethcd, timstof_pasef, auto",
+                        "Invalid `--fragmentation` mode `{}`. Valid modes: hcd, sce_hcd, cid, etd, ethcd, etcid, ai_etd, timstof_pasef, auto",
                         frag_mode_str
                     )
                 })?;

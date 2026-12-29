@@ -66,6 +66,9 @@ pub enum DissociationMode {
     AiEtd,
     /// Hybrid Electron-Transfer / Higher-Energy Collision Dissociation (c/z + b/y + oxonium)
     Ethcd,
+    /// Hybrid Electron-Transfer / Collision-Induced Dissociation (c/z + neutral losses; low-mass oxonium often unobservable)
+    #[serde(rename = "etcid", alias = "et_cid", alias = "etd_cid")]
+    Etcid,
     /// Trapped Ion Mobility Spectrometry with stepped collision energy (Bruker timsTOF-PASEF SCE)
     #[serde(rename = "timstof_pasef", alias = "timstof")]
     TimsTofPasef,
@@ -74,6 +77,21 @@ pub enum DissociationMode {
 }
 
 impl DissociationMode {
+    /// Canonical snake_case string matching CLI/JSON config names.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Hcd => "hcd",
+            Self::SceHcd => "sce_hcd",
+            Self::Cid => "cid",
+            Self::Etd => "etd",
+            Self::AiEtd => "ai_etd",
+            Self::Ethcd => "ethcd",
+            Self::Etcid => "etcid",
+            Self::TimsTofPasef => "timstof_pasef",
+            Self::Auto => "auto",
+        }
+    }
+
     /// Parse dissociation mode from CLI string argument.
     pub fn from_str_mode(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
@@ -83,6 +101,7 @@ impl DissociationMode {
             "etd" => Some(Self::Etd),
             "ai_etd" | "aietd" | "ai-etd" => Some(Self::AiEtd),
             "ethcd" | "etd_hcd" => Some(Self::Ethcd),
+            "etcid" | "et_cid" | "etd_cid" | "et-cid" => Some(Self::Etcid),
             "timstof_pasef" | "timstof" | "pasef" => Some(Self::TimsTofPasef),
             "auto" => Some(Self::Auto),
             _ => None,
@@ -97,6 +116,9 @@ impl Default for DissociationMode {
 }
 
 /// Auto-detect dissociation mode from spectral features when configured as `DissociationMode::Auto`.
+///
+/// NOTE: Upstream `ProcessedSpectrum` does not carry per-scan mzML activation CV terms,
+/// so `Auto` is a spectral-feature fallback (and cannot distinguish `Ethcd` / `Etcid` / `AiEtd`).
 pub fn resolve_dissociation_mode(
     mode: DissociationMode,
     peaks: &[(f64, f64)],
@@ -132,5 +154,31 @@ pub fn resolve_dissociation_mode(
         DissociationMode::Etd
     } else {
         DissociationMode::Cid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dissociation_mode_canonical_round_trip() {
+        for mode in [
+            DissociationMode::Hcd,
+            DissociationMode::SceHcd,
+            DissociationMode::Cid,
+            DissociationMode::Etd,
+            DissociationMode::AiEtd,
+            DissociationMode::Ethcd,
+            DissociationMode::Etcid,
+            DissociationMode::TimsTofPasef,
+            DissociationMode::Auto,
+        ] {
+            let s = mode.as_str();
+            assert_eq!(DissociationMode::from_str_mode(s), Some(mode), "round-trip failed for {s}");
+        }
+        assert_eq!(DissociationMode::from_str_mode("et_cid"), Some(DissociationMode::Etcid));
+        assert_eq!(DissociationMode::from_str_mode("etd_cid"), Some(DissociationMode::Etcid));
+        assert_eq!(DissociationMode::from_str_mode("et-cid"), Some(DissociationMode::Etcid));
     }
 }
