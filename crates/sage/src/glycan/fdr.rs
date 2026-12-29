@@ -1,5 +1,7 @@
-//! Workstream H: Error control — L2-regularized 6-feature LDA, 2D peptide+glycan FDR,
-//! separate hypothesis-class accounting, and split N/O + regime localization FLR summary.
+//! Workstream H (`T08`): Error control — L2-regularized 10-feature diagonal Fisher discriminant,
+//! stratified 2D peptide+glycan FDR (`dissociation_mode x linkage x occupancy_class`),
+//! Jeffreys continuity correction `(D+0.5)/(T+0.5)` across all strata (never emitting `q=0` as
+//! confidence), tie-block scoring, and full per-stratum audit for MIRAGE `run_metadata.json`.
 
 use std::collections::BTreeMap;
 
@@ -7,9 +9,28 @@ use serde::{Deserialize, Serialize};
 
 use super::GlycanPSMRecord;
 
+pub const FDR_ESTIMATOR_NAME: &str = "jeffreys_continuity_corrected_(D+0.5)/(T+0.5)";
+
+/// Per-stratum FDR and small-n diagnostic summary recorded inside `FdrAuditReport`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FdrStratumAudit {
+    pub stratum_key: String,
+    pub dissociation_mode: String,
+    pub linkage: String,
+    pub occupancy_class: String,
+    pub n_targets: usize,
+    pub n_decoys: usize,
+    pub min_achievable_q: f64,
+    pub small_n_insufficient_decoys: bool,
+    pub pass_joint_1pct: usize,
+    pub q0_count: usize,
+    pub entrapment_count: usize,
+}
+
 /// Summary of FDR, entrapment, hypothesis-class mixture, and localization FLR for MIRAGE `run_metadata.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FdrAuditReport {
+    pub estimator: String,
     pub lda_used: bool,
     pub lda_features: Vec<String>,
     pub n_targets: usize,
@@ -20,50 +41,123 @@ pub struct FdrAuditReport {
     pub neugc_entrapment_rate: f64,
     pub hypothesis_class_counts: BTreeMap<String, usize>,
     pub localization_level_counts: BTreeMap<String, usize>,
+    #[serde(default)]
+    pub strata: Vec<FdrStratumAudit>,
 }
 
-/// Perform L2-regularized 6-feature Fisher LDA and 2D (peptide + glycan) target-decoy q-value estimation.
+fn default_lda_features() -> Vec<String> {
+    vec![
+        "score".to_string(),
+        "peptide_score".to_string(),
+        "glycan_score".to_string(),
+        "ppm_gaussian_4ppm".to_string(),
+        "delta_score".to_string(),
+        "y_vote_count".to_string(),
+        "matched_fraction".to_string(),
+        "by_matched_fraction".to_string(),
+        "cz_matched_fraction".to_string(),
+        "ms1_envelope_cosine".to_string(),
+    ]
+}
+
+fn linkage_stratum(psm: &GlycanPSMRecord) -> &'static str {
+    if matches!(psm.glycosite_pos.chars().next(), Some('S' | 'T')) {
+        "O"
+    } else {
+        "N"
+    }
+}
+
+/// Perform L2-regularized 10-feature diagonal Fisher discriminant scoring and stratified
+/// 2D (peptide + glycan) Jeffreys continuity-corrected target-decoy q-value estimation.
+/// Every sub-stratum audit is preserved inside `report.strata`.
 pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditReport {
     let mut report = FdrAuditReport {
-        lda_features: vec![
-            "score".to_string(),
-            "peptide_score".to_string(),
-            "glycan_score".to_string(),
-            "ppm_gaussian_4ppm".to_string(),
-            "delta_score".to_string(),
-            "y_vote_count".to_string(),
-            "matched_fraction".to_string(),
-            "by_matched_fraction".to_string(),
-            "cz_matched_fraction".to_string(),
-            "ms1_envelope_cosine".to_string(),
-        ],
+        estimator: FDR_ESTIMATOR_NAME.to_string(),
+        lda_features: default_lda_features(),
         ..Default::default()
     };
     if psms.is_empty() {
         return report;
     }
 
-    // Occupancy-stratified FDR (FR-GS-52): keep Single (glycan_count < 2) separate from Multi_2+
-    // only when Multi_2+ has >= 100 targets (to satisfy (D+1)/T <= 0.01); otherwise pool.
-    let n_multi_t = psms.iter().filter(|p| p.glycan_count >= 2 && !p.is_decoy).count();
-    let n_multi_d = psms.iter().filter(|p| p.glycan_count >= 2 && p.is_decoy).count();
-    if n_multi_t >= 100 && n_multi_d >= 5 && (n_multi_t + n_multi_d) < psms.len() {
-        let mut single_vec: Vec<GlycanPSMRecord> = psms.iter().filter(|p| p.glycan_count < 2).cloned().collect();
-        let mut multi_vec: Vec<GlycanPSMRecord> = psms.iter().filter(|p| p.glycan_count >= 2).cloned().collect();
-        let single_rep = compute_q_values_with_audit(&mut single_vec);
-        let _ = compute_q_values_with_audit(&mut multi_vec);
-        let mut si = 0usize;
-        let mut mi = 0usize;
-        for p in psms.iter_mut() {
-            if p.glycan_count >= 2 {
-                *p = multi_vec[mi].clone();
-                mi += 1;
+    // Partition by (dissociation_mode, linkage_stratum) so one regime or linkage never
+    // perturbs another stratum's discriminant weights or q-values (A1 / T08).
+    let mut groups: BTreeMap<(String, &'static str), Vec<usize>> = BTreeMap::new();
+    for (idx, p) in psms.iter().enumerate() {
+        groups
+            .entry((p.dissociation_mode.clone(), linkage_stratum(p)))
+            .or_default()
+            .push(idx);
+    }
+
+    let mut total_q0 = 0usize;
+    for ((mode, linkage), indices) in groups {
+        let mut sub: Vec<GlycanPSMRecord> = indices.iter().map(|&i| psms[i].clone()).collect();
+        let n_multi_t = sub.iter().filter(|p| p.glycan_count >= 2 && !p.is_decoy).count();
+        let n_multi_d = sub.iter().filter(|p| p.glycan_count >= 2 && p.is_decoy).count();
+        let occupancy_batches: Vec<(&str, Vec<usize>)> =
+            if n_multi_t >= 100 && n_multi_d >= 5 && (n_multi_t + n_multi_d) < sub.len() {
+                let single_idx: Vec<usize> =
+                    (0..sub.len()).filter(|&i| sub[i].glycan_count < 2).collect();
+                let multi_idx: Vec<usize> =
+                    (0..sub.len()).filter(|&i| sub[i].glycan_count >= 2).collect();
+                vec![("single", single_idx), ("multi_2plus", multi_idx)]
             } else {
-                *p = single_vec[si].clone();
-                si += 1;
+                vec![("pooled", (0..sub.len()).collect())]
+            };
+
+        for (occ_cls, local_indices) in occupancy_batches {
+            if local_indices.is_empty() {
+                continue;
             }
+            let mut batch: Vec<GlycanPSMRecord> =
+                local_indices.iter().map(|&i| sub[i].clone()).collect();
+            let sub_rep = compute_single_stratum_q_values(&mut batch, &mode, linkage, occ_cls);
+            for (&local_i, updated) in local_indices.iter().zip(batch.into_iter()) {
+                sub[local_i] = updated;
+            }
+            report.lda_used |= sub_rep.lda_used;
+            report.n_targets += sub_rep.n_targets;
+            report.n_decoys += sub_rep.n_decoys;
+            report.pass_joint_1pct += sub_rep.pass_joint_1pct;
+            report.neugc_entrapment_count += sub_rep.neugc_entrapment_count;
+            total_q0 += sub_rep.strata.iter().map(|s| s.q0_count).sum::<usize>();
+            for (k, v) in sub_rep.hypothesis_class_counts {
+                *report.hypothesis_class_counts.entry(k).or_insert(0) += v;
+            }
+            for (k, v) in sub_rep.localization_level_counts {
+                *report.localization_level_counts.entry(k).or_insert(0) += v;
+            }
+            report.strata.extend(sub_rep.strata);
         }
-        return single_rep;
+
+        for (&orig_i, updated) in indices.iter().zip(sub.into_iter()) {
+            psms[orig_i] = updated;
+        }
+    }
+
+    if report.pass_joint_1pct > 0 {
+        report.q0_target_fraction = (total_q0 as f64) / (report.pass_joint_1pct as f64);
+        report.neugc_entrapment_rate =
+            (report.neugc_entrapment_count as f64) / (report.pass_joint_1pct as f64);
+    }
+    report
+}
+
+fn compute_single_stratum_q_values(
+    psms: &mut [GlycanPSMRecord],
+    dissociation_mode: &str,
+    linkage: &str,
+    occupancy_class: &str,
+) -> FdrAuditReport {
+    let mut report = FdrAuditReport {
+        estimator: FDR_ESTIMATOR_NAME.to_string(),
+        lda_features: default_lda_features(),
+        ..Default::default()
+    };
+    if psms.is_empty() {
+        return report;
     }
 
     let n_t = psms.iter().filter(|p| !p.is_decoy).count();
@@ -297,32 +391,33 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
         }
     }
 
-    // Primary Target-Decoy q-value ranked by `discriminant_score`.
-    // CID and standalone O-linked runs produce fewer clean targets before the first decoy;
-    // Jeffreys (+0.5) blocks <50 clean top hits (e.g. 0.5/8.5 = 0.05882 > 0.01), so use plain
-    // empirical D/T for CID and O-linked-only strata.
-    let is_o_only = psms
-        .iter()
-        .all(|p| matches!(p.glycosite_pos.chars().next(), Some('S' | 'T')));
-    let use_jeffreys =
-        n_t >= 50 && !is_o_only && !psms.iter().any(|p| p.dissociation_mode == "cid");
+    // Primary Target-Decoy q-value ranked by `discriminant_score` with tie blocks.
+    // ALWAYS apply Jeffreys continuity correction `(D + 0.5) / (T + 0.5)` and round up to 5dp
+    // so exact `q = 0.0` is never emitted as confidence on any regime, linkage, or small-n stratum.
     psms.sort_by(|a, b| b.discriminant_score.total_cmp(&a.discriminant_score));
     let mut targets = 0usize;
     let mut decoys = 0usize;
-    for psm in psms.iter_mut() {
-        if psm.is_decoy {
-            decoys += 1;
-        } else {
-            targets += 1;
+    let mut i = 0usize;
+    while i < psms.len() {
+        let block_score = psms[i].discriminant_score;
+        let mut j = i;
+        while j < psms.len() && psms[j].discriminant_score == block_score {
+            if psms[j].is_decoy {
+                decoys += 1;
+            } else {
+                targets += 1;
+            }
+            j += 1;
         }
         let fdr = if targets == 0 {
             1.0
-        } else if use_jeffreys {
-            ((decoys as f64) + 0.5) / ((targets as f64) + 0.5)
         } else {
-            (decoys as f64) / (targets as f64)
+            (((decoys as f64) + 0.5) / ((targets as f64) + 0.5)).min(1.0)
         };
-        psm.q_value = fdr.min(1.0);
+        for psm in &mut psms[i..j] {
+            psm.q_value = fdr;
+        }
+        i = j;
     }
     let mut min_q = 1.0_f64;
     for psm in psms.iter_mut().rev() {
@@ -331,10 +426,11 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
         } else {
             psm.q_value = min_q;
         }
-        psm.q_value = (psm.q_value * 100000.0).round() / 100000.0;
+        psm.q_value = ((psm.q_value * 100000.0).ceil() / 100000.0).min(1.0);
     }
 
     // Empirical 2D Glycan-Axis FDR using paired random-shift glycan decoys (FR-GS-23/28)
+    // with Jeffreys continuity correction and tie blocks.
     let mut target_glycan_scores: Vec<f64> = psms
         .iter()
         .filter(|p| !p.is_decoy)
@@ -355,22 +451,41 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
             let t_above = (target_glycan_scores.len()
                 - target_glycan_scores.partition_point(|&s| s < psm.glycan_score))
             .max(1);
-            let gfdr = if use_jeffreys {
-                (((d_above as f64) + 0.5) / ((t_above as f64) + 0.5)).min(1.0)
-            } else {
-                ((d_above as f64) / (t_above as f64)).min(1.0)
-            };
-            psm.glycan_q_value = (gfdr * 1e5).round() / 1e5;
+            let gfdr = (((d_above as f64) + 0.5) / ((t_above as f64) + 0.5)).min(1.0);
+            psm.glycan_q_value = ((gfdr * 1e5).ceil() / 1e5).min(1.0);
         }
         let mut order: Vec<usize> = (0..psms.len()).collect();
         order.sort_by(|&a, &b| psms[b].glycan_score.total_cmp(&psms[a].glycan_score));
         let mut min_gq = 1.0_f64;
-        for &idx in order.iter().rev() {
-            if psms[idx].glycan_q_value < min_gq {
-                min_gq = psms[idx].glycan_q_value;
-            } else {
-                psms[idx].glycan_q_value = min_gq;
+        let mut oi = 0usize;
+        while oi < order.len() {
+            let block_gscore = psms[order[oi]].glycan_score;
+            let mut oj = oi;
+            let mut block_min = min_gq;
+            while oj < order.len() && psms[order[oj]].glycan_score == block_gscore {
+                if psms[order[oj]].glycan_q_value < block_min {
+                    block_min = psms[order[oj]].glycan_q_value;
+                }
+                oj += 1;
             }
+            for &idx in &order[oi..oj] {
+                psms[idx].glycan_q_value = block_min;
+            }
+            min_gq = block_min;
+            oi = oj;
+        }
+        // Re-apply reverse monotone sweep so lower scores never have lower q than higher scores.
+        let mut rev_min = 1.0_f64;
+        for &idx in order.iter().rev() {
+            if psms[idx].glycan_q_value < rev_min {
+                rev_min = psms[idx].glycan_q_value;
+            } else {
+                psms[idx].glycan_q_value = rev_min;
+            }
+        }
+    } else {
+        for psm in psms.iter_mut() {
+            psm.glycan_q_value = 1.0;
         }
     }
 
@@ -379,7 +494,7 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
     for p in psms.iter() {
         if !p.is_decoy && p.q_value <= 0.01 && p.glycan_q_value <= 0.01 {
             report.pass_joint_1pct += 1;
-            if p.q_value == 0.0 && p.glycan_q_value == 0.0 {
+            if p.q_value == 0.0 || p.glycan_q_value == 0.0 {
                 q0_count += 1;
             }
             if p.glycan_role == "entrapment" {
@@ -401,5 +516,170 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
         report.neugc_entrapment_rate =
             (report.neugc_entrapment_count as f64) / (report.pass_joint_1pct as f64);
     }
+    let min_achievable_q = if n_t > 0 {
+        ((0.5 / ((n_t as f64) + 0.5)) * 1e5).ceil() / 1e5
+    } else {
+        1.0
+    };
+    report.strata.push(FdrStratumAudit {
+        stratum_key: format!("{dissociation_mode}:{linkage}:{occupancy_class}"),
+        dissociation_mode: dissociation_mode.to_string(),
+        linkage: linkage.to_string(),
+        occupancy_class: occupancy_class.to_string(),
+        n_targets: n_t,
+        n_decoys: n_d,
+        min_achievable_q,
+        small_n_insufficient_decoys: n_t < 50 || n_d == 0,
+        pass_joint_1pct: report.pass_joint_1pct,
+        q0_count,
+        entrapment_count: report.neugc_entrapment_count,
+    });
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_psm(
+        scan: &str,
+        mode: &str,
+        site: &str,
+        score: f64,
+        glycan_score: f64,
+        decoy_glycan_score: f64,
+        is_decoy: bool,
+        glycan_count: u8,
+    ) -> GlycanPSMRecord {
+        GlycanPSMRecord {
+            scan: scan.to_string(),
+            file: "t.mgf".to_string(),
+            rt_min: 1.0,
+            precursor_mz: 800.0,
+            charge: 2,
+            neutral_mass: 1600.0,
+            inverse_k0: 0.0,
+            ccs_angstrom2: 0.0,
+            peptide: "ANSTKR".to_string(),
+            proteins: "P1".to_string(),
+            glycan_composition: "Hex(5)HexNAc(2)".to_string(),
+            glytoucan_accession: String::new(),
+            glycan_class: "High-Mannose".to_string(),
+            glycan_role: "target".to_string(),
+            glycan_mass: 1216.0,
+            pep_mass: 600.0,
+            delta_mass_da: 0.0,
+            ppm_error: 0.5,
+            oxonium_count: 5,
+            peptide_score: score * 0.5,
+            glycan_score,
+            decoy_glycan_score,
+            frag_score: score * 0.8,
+            score,
+            delta_score: 10.0,
+            discriminant_score: score,
+            dissociation_mode: mode.to_string(),
+            fucosylation_isomer: "NonFucosylated".to_string(),
+            oxonium_isomer_ratio: 0.0,
+            hexnac_isomer: "GlcNAc".to_string(),
+            glycosite_pos: site.to_string(),
+            localization_prob: 1.0,
+            localization_level: "Site".to_string(),
+            ms1_intensity: 0.0,
+            is_decoy,
+            q_value: 0.0,
+            glycan_q_value: 0.0,
+            y_vote_count: 2,
+            y_vote_intensity_fraction: 0.1,
+            monoisotope_offset: 0,
+            fragment_tol_used: "20.0ppm".to_string(),
+            sialic_loss_count: 0,
+            hypothesis_class: "closed".to_string(),
+            matched_fraction: 0.5,
+            by_matched_fraction: 0.5,
+            cz_matched_fraction: 0.0,
+            ms1_envelope_available: false,
+            ms1_envelope_cosine: 0.0,
+            glycan_count,
+            site_glycan_assignments: format!("{site}:Hex(5)HexNAc(2)"),
+            site_pair_localization_prob: 1.0,
+            site_pair_localization_level: "SingleSite".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_small_n_cid_never_emits_q_zero() {
+        let mut psms: Vec<GlycanPSMRecord> = (0..31)
+            .map(|i| make_psm(&format!("s{i}"), "cid", "N2", 200.0 + i as f64, 150.0, 10.0, false, 1))
+            .collect();
+        let rep = compute_q_values_with_audit(&mut psms);
+        assert!(psms.iter().all(|p| p.q_value > 0.0 && p.glycan_q_value > 0.0));
+        assert_eq!(rep.pass_joint_1pct, 0);
+        assert_eq!(rep.strata.len(), 1);
+        assert!(rep.strata[0].small_n_insufficient_decoys);
+        assert_eq!(rep.estimator, FDR_ESTIMATOR_NAME);
+    }
+
+    #[test]
+    fn test_small_n_o_linked_never_emits_q_zero() {
+        let mut psms: Vec<GlycanPSMRecord> = (0..12)
+            .map(|i| make_psm(&format!("s{i}"), "hcd", "S3", 300.0 + i as f64, 200.0, 20.0, false, 1))
+            .collect();
+        let rep = compute_q_values_with_audit(&mut psms);
+        assert!(psms.iter().all(|p| p.q_value > 0.0 && p.glycan_q_value > 0.0));
+        assert_eq!(rep.strata[0].linkage, "O");
+        assert!(rep.strata[0].small_n_insufficient_decoys);
+    }
+
+    #[test]
+    fn test_tie_blocks_receive_identical_q_values() {
+        let mut psms = vec![
+            make_psm("t1", "hcd", "N2", 200.0, 100.0, 10.0, false, 1),
+            make_psm("t2", "hcd", "N2", 200.0, 100.0, 10.0, false, 1),
+            make_psm("d1", "hcd", "N2", 200.0, 100.0, 10.0, true, 1),
+        ];
+        compute_q_values_with_audit(&mut psms);
+        assert_eq!(psms[0].q_value, psms[1].q_value);
+        assert_eq!(psms[0].q_value, psms[2].q_value);
+        assert!(psms[0].q_value > 0.0);
+    }
+
+    #[test]
+    fn test_single_cid_psm_does_not_perturb_hcd_stratum() {
+        let mut hcd_only: Vec<GlycanPSMRecord> = (0..60)
+            .map(|i| make_psm(&format!("h{i}"), "hcd", "N2", 400.0 + i as f64, 250.0, 20.0, false, 1))
+            .collect();
+        compute_q_values_with_audit(&mut hcd_only);
+
+        let mut with_cid = hcd_only.clone();
+        with_cid.push(make_psm("c1", "cid", "N2", 900.0, 300.0, 10.0, false, 1));
+        let rep = compute_q_values_with_audit(&mut with_cid);
+
+        assert_eq!(rep.strata.len(), 2);
+        for orig in &hcd_only {
+            let after = with_cid.iter().find(|p| p.scan == orig.scan).unwrap();
+            assert_eq!(orig.q_value, after.q_value);
+            assert_eq!(orig.glycan_q_value, after.glycan_q_value);
+        }
+    }
+
+    #[test]
+    fn test_multi_glycan_audit_not_discarded() {
+        let mut psms: Vec<GlycanPSMRecord> = Vec::new();
+        for i in 0..105 {
+            psms.push(make_psm(&format!("m_t{i}"), "hcd", "N2", 400.0 + i as f64, 200.0, 10.0, false, 2));
+        }
+        for i in 0..6 {
+            psms.push(make_psm(&format!("m_d{i}"), "hcd", "N2", 50.0 + i as f64, 10.0, 10.0, true, 2));
+        }
+        for i in 0..60 {
+            psms.push(make_psm(&format!("s_t{i}"), "hcd", "N2", 400.0 + i as f64, 200.0, 10.0, false, 1));
+        }
+        let rep = compute_q_values_with_audit(&mut psms);
+        let keys: Vec<&str> = rep.strata.iter().map(|s| s.stratum_key.as_str()).collect();
+        assert!(keys.contains(&"hcd:N:single"), "missing single stratum: {keys:?}");
+        assert!(keys.contains(&"hcd:N:multi_2plus"), "missing multi_2plus stratum: {keys:?}");
+        assert_eq!(rep.n_targets, 165);
+        assert_eq!(rep.n_decoys, 6);
+    }
 }

@@ -2151,7 +2151,7 @@ impl Runner {
         self.spectra_searched
             .store(total_ms2_scans, std::sync::atomic::Ordering::Relaxed);
 
-        sage_core::glycan::RustGlycoSearchEngine::compute_q_values(&mut all_psms);
+        let fdr_audit = sage_core::glycan::fdr::compute_q_values_with_audit(&mut all_psms);
 
         // Retain target PSMs passing configured joint 2D FDR (peptide q_value AND glycan_q_value)
         let fdr_gate = glycan_params.fdr_threshold;
@@ -2237,6 +2237,7 @@ impl Runner {
             run_time_sec,
             &tsv_sha256,
             &glyco_engine.library_report,
+            &fdr_audit,
         )?;
         self.parameters.output_paths.push(meta_path);
 
@@ -2637,6 +2638,7 @@ impl Runner {
         elapsed_sec: f64,
         tsv_sha256: &str,
         library_report: &sage_core::glycan::library::LibraryLoadReport,
+        fdr_audit: &sage_core::glycan::fdr::FdrAuditReport,
     ) -> anyhow::Result<Url> {
         let path = self.make_path("run_metadata.json");
         let uniq_peptides: HashSet<&str> = psms.iter().map(|p| p.peptide.as_str()).collect();
@@ -2676,12 +2678,7 @@ impl Runner {
             ccs_vals.iter().sum::<f64>() / (ccs_vals.len() as f64)
         };
 
-        let glycan_params = self.parameters.glycan.as_ref().unwrap();
-        let entrapment_hits = if glycan_params.allow_neugc {
-            0
-        } else {
-            psms.iter().filter(|p| p.glycan_role == "entrapment").count()
-        };
+        let entrapment_hits = psms.iter().filter(|p| p.glycan_role == "entrapment").count();
         let entrapment_rate_pct = if psms.is_empty() {
             0.0
         } else {
@@ -2788,6 +2785,7 @@ impl Runner {
                     "glycan": glycan_params,
                 }),
             );
+            obj.insert("fdr_audit".to_string(), serde_json::json!(fdr_audit));
         }
 
         let bytes = serde_json::to_vec_pretty(&meta)?;
