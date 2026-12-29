@@ -2367,6 +2367,7 @@ impl Runner {
                 target_psms.push(p);
             }
         }
+        let mut open_pass2_psms: Vec<sage_core::glycan::GlycanPSMRecord> = Vec::new();
         if !all_open_psms.is_empty() {
             let open_rep = sage_core::glycan::open_search::compute_open_q_values(&mut all_open_psms);
             info!(
@@ -2376,7 +2377,7 @@ impl Runner {
             );
             for p in all_open_psms {
                 if !p.is_decoy && p.q_value <= fdr_gate {
-                    target_psms.push(p);
+                    open_pass2_psms.push(p);
                 }
             }
         }
@@ -2390,6 +2391,16 @@ impl Runner {
 
         let (glyco_tsv_path, tsv_sha256) = self.write_glyco_psms_tsv(&target_psms)?;
         self.parameters.output_paths.push(glyco_tsv_path);
+
+        let open_pass2_count = open_pass2_psms.len();
+        let wrote_open_pass2 = !open_pass2_psms.is_empty();
+        if wrote_open_pass2 {
+            let (open_path, _) = self.write_glyco_psms_tsv_named(
+                &open_pass2_psms,
+                "results.sage_glycoproteomics.open_pass2.tsv",
+            )?;
+            self.parameters.output_paths.push(open_path);
+        }
 
         if self.parameters.write_matched_ions {
             let ions_path = self.write_glyco_matched_ions_tsv(&target_psms, &candidate_ions)?;
@@ -2427,6 +2438,9 @@ impl Runner {
         }
 
         let mut output_layers_emitted: Vec<String> = vec!["glycopeptides".to_string()];
+        if wrote_open_pass2 {
+            output_layers_emitted.push("open_pass2".to_string());
+        }
         if self.parameters.write_matched_ions {
             output_layers_emitted.push("matched_ions".to_string());
         }
@@ -2471,6 +2485,7 @@ impl Runner {
             &fdr_audit,
             &glycan_mode_warnings,
             &output_layers_emitted,
+            open_pass2_count,
         )?;
         self.parameters.output_paths.push(meta_path);
 
@@ -2496,7 +2511,15 @@ impl Runner {
         &self,
         psms: &[sage_core::glycan::GlycanPSMRecord],
     ) -> anyhow::Result<(Url, String)> {
-        let path = self.make_path("results.sage_glycoproteomics.tsv");
+        self.write_glyco_psms_tsv_named(psms, "results.sage_glycoproteomics.tsv")
+    }
+
+    fn write_glyco_psms_tsv_named(
+        &self,
+        psms: &[sage_core::glycan::GlycanPSMRecord],
+        filename: &str,
+    ) -> anyhow::Result<(Url, String)> {
+        let path = self.make_path(filename);
         let mut wtr = csv::WriterBuilder::new()
             .delimiter(b'\t')
             .from_writer(vec![]);
@@ -2718,7 +2741,7 @@ impl Runner {
             has_deamidation: bool,
         }
 
-        let mut map: HashMap<String, SiteEntry> = HashMap::new();
+        let mut map: HashMap<(String, String), SiteEntry> = HashMap::new();
 
         let count_n_sequons = |seq: &str| -> usize {
             let b = seq.as_bytes();
@@ -2737,16 +2760,18 @@ impl Runner {
             } else {
                 internal_n
             };
-            let entry = map.entry(p.peptide.clone()).or_insert_with(|| SiteEntry {
-                proteins: HashSet::new(),
-                sequon_count: seq_cnt,
-                occ_psms: 0,
-                unocc_psms: 0,
-                occ_int: 0.0,
-                unocc_int: 0.0,
-                glycoforms: HashSet::new(),
-                has_deamidation: false,
-            });
+            let entry = map
+                .entry((p.file.clone(), p.peptide.clone()))
+                .or_insert_with(|| SiteEntry {
+                    proteins: HashSet::new(),
+                    sequon_count: seq_cnt,
+                    occ_psms: 0,
+                    unocc_psms: 0,
+                    occ_int: 0.0,
+                    unocc_int: 0.0,
+                    glycoforms: HashSet::new(),
+                    has_deamidation: false,
+                });
             entry.sequon_count = entry.sequon_count.max(seq_cnt);
             for pr in p.proteins.split(';').filter(|s| !s.is_empty()) {
                 entry.proteins.insert(pr.to_string());
@@ -2759,6 +2784,13 @@ impl Runner {
         for f in unoccupied_features {
             let pep = &self.database[f.peptide_idx];
             let seq = String::from_utf8_lossy(&pep.sequence).into_owned();
+            let fname = self
+                .parameters
+                .mzml_paths
+                .get(f.file_id)
+                .and_then(|u| sage_cloudpath::filename(u))
+                .unwrap_or("unknown")
+                .to_string();
             let n_seq_count = count_n_sequons(&seq);
             let is_sequon = match mode {
                 sage_core::glycan::GlycanMode::NLinked => n_seq_count > 0,
@@ -2772,16 +2804,18 @@ impl Runner {
                 .modifications
                 .iter()
                 .any(|&m| (self.database.modifications.mass(m) - 0.984016).abs() < 0.02);
-            let entry = map.entry(seq).or_insert_with(|| SiteEntry {
-                proteins: HashSet::new(),
-                sequon_count: n_seq_count,
-                occ_psms: 0,
-                unocc_psms: 0,
-                occ_int: 0.0,
-                unocc_int: 0.0,
-                glycoforms: HashSet::new(),
-                has_deamidation: false,
-            });
+            let entry = map
+                .entry((fname, seq))
+                .or_insert_with(|| SiteEntry {
+                    proteins: HashSet::new(),
+                    sequon_count: n_seq_count,
+                    occ_psms: 0,
+                    unocc_psms: 0,
+                    occ_int: 0.0,
+                    unocc_int: 0.0,
+                    glycoforms: HashSet::new(),
+                    has_deamidation: false,
+                });
             for pr in &pep.proteins {
                 entry.proteins.insert(pr.to_string());
             }
@@ -2792,7 +2826,7 @@ impl Runner {
             }
         }
 
-        let mut rows: Vec<(String, SiteEntry)> = map.into_iter().collect();
+        let mut rows: Vec<((String, String), SiteEntry)> = map.into_iter().collect();
         rows.sort_by(|a, b| {
             (b.1.occ_psms + b.1.unocc_psms)
                 .cmp(&(a.1.occ_psms + a.1.unocc_psms))
@@ -2801,26 +2835,26 @@ impl Runner {
 
         let mut wtr = csv::WriterBuilder::new().from_writer(vec![]);
         wtr.write_record(&[
+            "file",
             "peptide",
             "proteins",
             "n_sequon_count",
             "occupied_psms",
             "unoccupied_psms",
-            "occupied_intensity",
-            "unoccupied_intensity",
+            "occupied_ms1_xic",
+            "unoccupied_ms2_tic",
             "macro_occupancy_psm",
             "macro_occupancy_intensity",
             "unique_glycoforms",
             "has_deamidation",
         ])?;
-        for (pep, e) in rows {
+        for ((file, pep), e) in rows {
             let mut prots: Vec<&str> = e.proteins.iter().map(|s| s.as_str()).collect();
             prots.sort_unstable();
             let tot_psm = (e.occ_psms + e.unocc_psms) as f64;
             let occ_psm_ratio = if tot_psm > 0.0 { e.occ_psms as f64 / tot_psm } else { 0.0 };
-            let tot_int = e.occ_int + e.unocc_int;
-            let occ_int_ratio = if tot_int > 0.0 { e.occ_int / tot_int } else { 0.0 };
             wtr.write_record(&[
+                file,
                 pep,
                 prots.join(";"),
                 e.sequon_count.to_string(),
@@ -2829,7 +2863,7 @@ impl Runner {
                 format!("{:.1}", e.occ_int),
                 format!("{:.1}", e.unocc_int),
                 format!("{:.4}", occ_psm_ratio),
-                format!("{:.4}", occ_int_ratio),
+                "NA_cross_domain".to_string(),
                 e.glycoforms.len().to_string(),
                 e.has_deamidation.to_string(),
             ])?;
@@ -2882,6 +2916,7 @@ impl Runner {
         fdr_audit: &sage_core::glycan::fdr::FdrAuditReport,
         glycan_mode_warnings: &[String],
         output_layers_emitted: &[String],
+        open_pass2_psms: usize,
     ) -> anyhow::Result<Url> {
         let path = self.make_path("run_metadata.json");
         let uniq_peptides: HashSet<&str> = psms.iter().map(|p| p.peptide.as_str()).collect();
@@ -3079,6 +3114,10 @@ impl Runner {
             obj.insert(
                 "output_layers_emitted".to_string(),
                 serde_json::json!(output_layers_emitted),
+            );
+            obj.insert(
+                "open_pass2_psms".to_string(),
+                serde_json::json!(open_pass2_psms),
             );
             obj.insert(
                 "regime_throughput".to_string(),

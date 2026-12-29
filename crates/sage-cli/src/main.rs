@@ -132,8 +132,8 @@ fn main() -> anyhow::Result<()> {
         .arg(
             Arg::new("max-glycans")
                 .long("max-glycans")
-                .value_parser(value_parser!(u8).range(1..=3))
-                .help("Maximum glycans per peptide (default: 1; >=2 enables [EXPERIMENTAL] multi-glycosite pairing and increases search time)"),
+                .value_parser(value_parser!(u8).range(1..=2))
+                .help("Maximum glycans per peptide: 1 or 2 (2 enables [EXPERIMENTAL] multi-glycosite pairing and increases search time; 3-glycan search not yet implemented)"),
         )
         .arg(
             Arg::new("include-unoccupied")

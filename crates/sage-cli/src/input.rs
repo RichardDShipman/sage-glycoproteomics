@@ -847,7 +847,7 @@ mod test {
 
     #[test]
     fn test_max_glycans_out_of_range_fails_loud() {
-        for bad in [0u8, 4u8] {
+        for bad in [0u8, 3u8, 4u8] {
             let mut cfg = minimal_valid_config();
             cfg["glycan"]["max_glycans"] = serde_json::json!(bad);
             let err = Input::from_json_value(cfg)
@@ -976,8 +976,8 @@ pub fn validate_glycan_mode_compatibility(
 pub fn validate_glycan_options(g: &GlycanOptions) -> anyhow::Result<()> {
     if let Some(mg) = g.max_glycans {
         ensure!(
-            (1..=3).contains(&mg),
-            "glycan.max_glycans must be in 1..=3, got {mg}"
+            (1..=2).contains(&mg),
+            "glycan.max_glycans must be 1 or 2 (3-glycan search is not yet implemented), got {mg}"
         );
     }
     if let Some(fdr) = g.fdr_threshold {

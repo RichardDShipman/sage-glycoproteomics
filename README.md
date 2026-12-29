@@ -108,12 +108,13 @@ Hex(5)HexNAc(4)NeuAc(2)	G09427KT	composition	N	target	human_serum	Homo sapiens	G
 
 ## Output Schema (`results.sage_glycoproteomics.tsv`)
 
-`sage-glycoproteomics` writes `results.sage_glycoproteomics.tsv` (tab-delimited, 41 columns) alongside `glycan_composition_summary.csv` and `run_metadata.json`:
+`sage-glycoproteomics` writes `results.sage_glycoproteomics.tsv` (tab-delimited, 50 columns) alongside `glycan_composition_summary.csv` and `run_metadata.json` (plus separate `results.sage_glycoproteomics.open_pass2.tsv` when `[EXPERIMENTAL]` `open_delta_search` yields hits, and `unassigned_spectra.tsv` + `unassigned_summary.json` when `[EXPERIMENTAL]` `--unassigned-spectra` is enabled):
 
-- **Spectrum & Precursor:** `scan`, `file`, `rt_min`, `precursor_mz`, `charge`, `neutral_mass`, `inverse_k0`, `ccs_angstrom2`
-- **Peptide & Glycan:** `peptide`, `proteins`, `glycan_composition`, `glytoucan_accession`, `glycan_class`, `glycan_role`, `glycan_mass`, `pep_mass`, `delta_mass_da`, `ppm_error`, `monoisotope_offset`, `sialic_loss_count`
-- **Scoring & Localization:** `oxonium_count`, `peptide_score`, `glycan_score`, `frag_score`, `score`, `delta_score`, `discriminant_score`, `dissociation_mode`, `fucosylation_isomer`, `oxonium_isomer_ratio`, `hexnac_isomer`, `glycosite_pos`, `localization_prob`, `localization_level`, `y_vote_count`, `fragment_tol_used`, `hypothesis_class`, `definition_level`
-- **Quantification & 2D FDR:** `ms1_intensity`, `q_value` (peptide-level), `glycan_q_value` (glycan-level)
+- **Spectrum & Precursor (8):** `scan`, `file`, `rt_min`, `precursor_mz`, `charge`, `neutral_mass`, `inverse_k0`, `ccs_angstrom2`
+- **Peptide & Glycan (10):** `peptide`, `proteins`, `glycan_composition`, `glytoucan_accession`, `glycan_class`, `glycan_role`, `glycan_mass`, `pep_mass`, `delta_mass_da`, `ppm_error`
+- **Scoring & Localization (14):** `oxonium_count`, `peptide_score`, `glycan_score`, `frag_score`, `score`, `delta_score`, `discriminant_score`, `dissociation_mode`, `fucosylation_isomer`, `oxonium_isomer_ratio`, `hexnac_isomer`, `glycosite_pos`, `localization_prob`, `localization_level`
+- **Quantification, 2D FDR & Provenance (12):** `ms1_intensity`, `q_value` (peptide-level), `glycan_q_value` (glycan-level), `monoisotope_offset`, `sialic_loss_count`, `y_vote_count`, `fragment_tol_used`, `hypothesis_class`, `definition_level`, `ms1_envelope_available`, `ms1_envelope_cosine`, `is_contaminant`
+- **Multi-Glycan & Linkage Origin (6):** `glycan_count`, `site_glycan_assignments`, `site_pair_localization_prob`, `site_pair_localization_level`, `linkage_class`, `pool_origin`
 
 ---
 

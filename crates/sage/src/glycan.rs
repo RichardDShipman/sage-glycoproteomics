@@ -2566,7 +2566,7 @@ impl RustGlycoSearchEngine {
                                     FucosylationIsomer::PureCore => "CoreFucose",
                                     FucosylationIsomer::PureAntenna => "AntennaLewX",
                                     FucosylationIsomer::Dual => "DualFucose",
-                                    FucosylationIsomer::Unassigned => "CoreFucose",
+                                    FucosylationIsomer::Unassigned => "Unassigned",
                                 }
                             } else {
                                 "NonFucosylated"
@@ -2727,11 +2727,12 @@ impl RustGlycoSearchEngine {
                     if target_pep_mass < 500.0 || target_pep_mass > 5000.0 {
                         continue;
                     }
-                    let pool: &[IndexedGlycoPeptide] = if pair.is_n_plus_o {
-                        &self.peptides
-                    } else {
-                        &self.o_peptides
-                    };
+                    let pool: &[IndexedGlycoPeptide] =
+                        if pair.is_n_plus_o || self.params.mode == GlycanMode::OLinked {
+                            &self.peptides
+                        } else {
+                            &self.o_peptides
+                        };
                     if pool.is_empty() {
                         continue;
                     }
@@ -2790,7 +2791,11 @@ impl RustGlycoSearchEngine {
                                 let st_sites: Vec<(usize, char)> = pep.sequence.bytes().enumerate().filter(|&(_, b)| b == b'S' || b == b'T').map(|(i, b)| (i, b as char)).collect();
                                 let (pos_str, assign_str, pair_prob, pair_lvl) = if pair.is_n_plus_o && !sites.is_empty() && !st_sites.is_empty() {
                                     let (ni, nch) = sites[0];
-                                    let (si, sch) = st_sites[0];
+                                    let (si, sch) = st_sites
+                                        .iter()
+                                        .copied()
+                                        .find(|&(idx, _)| idx != ni + 2)
+                                        .unwrap_or(st_sites[0]);
                                     let lvl = if sites.len() == 1 && st_sites.len() == 1 {
                                         "Level1_SiteAndGlycanResolved"
                                     } else {
@@ -3571,7 +3576,13 @@ mod tests {
         let psm_opt = engine.search_spectrum(&spec, "multi.mzML").psm;
         let psm = psm_opt.expect("expected N+O Multi2 PSM");
         assert_eq!(psm.glycan_count, 2);
-        assert!(psm.site_glycan_assignments.contains("N3:") && psm.site_glycan_assignments.contains("S5:"));
+        assert!(
+            psm.site_glycan_assignments.contains("N3:")
+                && psm.site_glycan_assignments.contains("T7:")
+                && !psm.site_glycan_assignments.contains("S5:"),
+            "N+O pair should prefer non-sequon T7 over sequon S5: {}",
+            psm.site_glycan_assignments
+        );
     }
 
     #[test]
@@ -4424,6 +4435,165 @@ mod tests {
         let junc_psm = make_eng(false, true).search_spectrum(&spec, "t20.mgf").psm.expect("junction PSM");
         assert_eq!(junc_psm.localization_level, "JunctionUnlocalized");
         assert_eq!(junc_psm.localization_prob, 0.0);
+    }
+
+    #[test]
+    fn test_t19_unassigned_fucose_preserved_and_o_only_oo_pair_uses_peptides_pool() {
+        // 1. Fucosylated glycan with no Y1+Fuc and no m/z 512 must report "Unassigned"
+        let pep_seq = "AANASK";
+        let pep_mass =
+            pep_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
+        let g_fuc = GlycanComposition::new(5, 2, 1, 0);
+        let g_mass = g_fuc.monoisotopic_mass();
+        let precursor_mz = ((pep_mass + g_mass) / 2.0 + 1.00727646677) as f32;
+        let y0 = pep_mass + 1.00727646677;
+        let y1 = pep_mass + HEXNAC_MASS + 1.00727646677;
+        let b3 = (71.03711 + 71.03711 + 114.04293) + 1.00727646677;
+        let spec_fuc = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "scan=t19_fuc".to_string(),
+            file_id: 0,
+            scan_start_time: 5.0,
+            ion_injection_time: 1.0,
+            total_ion_current: 1000.0,
+            precursors: vec![crate::spectrum::Precursor {
+                mz: precursor_mz,
+                charge: Some(2),
+                intensity: Some(10000.0),
+                ..Default::default()
+            }],
+            masses: vec![
+                (138.0550 - 1.0072765) as f32,
+                (204.0867 - 1.0072765) as f32,
+                (366.1395 - 1.0072765) as f32,
+                (b3 - 1.0072765) as f32,
+                (y0 - 1.0072765) as f32,
+                (y1 - 1.0072765) as f32,
+                600.0,
+                700.0,
+            ],
+            intensities: vec![500.0, 1000.0, 500.0, 350.0, 800.0, 900.0, 100.0, 100.0],
+            charges: vec![1; 8],
+            mobilities: vec![],
+        };
+        let eng_fuc = RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::NLinked,
+                fragmentation_mode: DissociationMode::Hcd,
+                min_oxonium_intensity: 0.02,
+                require_core_fragments: true,
+                min_fragment_score: 5.0,
+                min_total_score: 10.0,
+                oxonium_triage: true,
+                precursor_tol_ppm: 15.0,
+                fragment_tol_ppm: 25.0,
+                ..Default::default()
+            },
+            glycans: vec![(
+                g_fuc,
+                g_mass,
+                g_fuc.to_verbose_string(),
+                "Fucosylated",
+                GlycanRole::Target,
+            )],
+            glycan_linkages: vec![library::LinkageClass::N],
+            glycan_entries: Vec::new(),
+            peptides: vec![IndexedGlycoPeptide {
+                mass: pep_mass,
+                sequence: pep_seq.to_string(),
+                proteins: "P1".to_string(),
+                decoy: false,
+                site_index: 2,
+                is_junction_sequon: false,
+            }],
+            o_peptides: Vec::new(),
+            y_index: Default::default(),
+            glytoucan_map: Default::default(),
+            library_report: library::LibraryLoadReport::default(),
+            multi_pairs: Vec::new(),
+        };
+        let psm_fuc = eng_fuc.search_spectrum(&spec_fuc, "t19.mgf").psm.expect("fuc PSM");
+        assert_eq!(psm_fuc.fucosylation_isomer, "Unassigned");
+
+        // 2. O-only mode with max_glycans=2 (O+O) searches self.peptides (not empty o_peptides)
+        let o_seq = "ATGSGTKR";
+        let o_mass =
+            o_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
+        let g_o = GlycanComposition::new(1, 1, 0, 0);
+        let comb = GlycanComposition::new(2, 2, 0, 0);
+        let tot_g = 2.0 * g_o.monoisotopic_mass();
+        let o_prec_mz = ((o_mass + tot_g) / 2.0 + 1.00727646677) as f32;
+        let oy0 = o_mass + 1.00727646677;
+        let oy1 = o_mass + HEXNAC_MASS + 1.00727646677;
+        let ob3 = (71.03711 + 101.047679 + 57.021464) + 1.00727646677;
+        let spec_oo = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "scan=t19_oo".to_string(),
+            file_id: 0,
+            scan_start_time: 5.0,
+            ion_injection_time: 1.0,
+            total_ion_current: 1000.0,
+            precursors: vec![crate::spectrum::Precursor {
+                mz: o_prec_mz,
+                charge: Some(2),
+                intensity: Some(10000.0),
+                ..Default::default()
+            }],
+            masses: vec![
+                (144.0655 - 1.0072765) as f32,
+                (204.0867 - 1.0072765) as f32,
+                (366.1395 - 1.0072765) as f32,
+                (ob3 - 1.0072765) as f32,
+                (oy0 - 1.0072765) as f32,
+                (oy1 - 1.0072765) as f32,
+                600.0,
+                700.0,
+            ],
+            intensities: vec![900.0, 1000.0, 500.0, 350.0, 800.0, 900.0, 100.0, 100.0],
+            charges: vec![1; 8],
+            mobilities: vec![],
+        };
+        let eng_oo = RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::OLinked,
+                fragmentation_mode: DissociationMode::Hcd,
+                min_oxonium_intensity: 0.02,
+                require_core_fragments: true,
+                min_fragment_score: 5.0,
+                min_total_score: 10.0,
+                oxonium_triage: true,
+                precursor_tol_ppm: 15.0,
+                fragment_tol_ppm: 25.0,
+                max_glycans: 2,
+                ..Default::default()
+            },
+            glycans: vec![(g_o, g_o.monoisotopic_mass(), g_o.to_verbose_string(), "Core-1", GlycanRole::Target)],
+            glycan_linkages: vec![library::LinkageClass::O],
+            glycan_entries: Vec::new(),
+            peptides: vec![IndexedGlycoPeptide {
+                mass: o_mass,
+                sequence: o_seq.to_string(),
+                proteins: "P2".to_string(),
+                decoy: false,
+                site_index: 1,
+                is_junction_sequon: false,
+            }],
+            o_peptides: Vec::new(), // deliberately empty as in standalone OLinked mode
+            y_index: Default::default(),
+            glytoucan_map: Default::default(),
+            library_report: library::LibraryLoadReport::default(),
+            multi_pairs: vec![MultiGlycanPair {
+                g1_idx: 0,
+                g2_idx: 0,
+                combined: comb,
+                total_mass: tot_g,
+                is_n_plus_o: false,
+                label: "Hex(1)HexNAc(1)+Hex(1)HexNAc(1)".to_string(),
+            }],
+        };
+        let psm_oo = eng_oo.search_spectrum(&spec_oo, "t19_oo.mgf").psm.expect("O+O PSM");
+        assert_eq!(psm_oo.glycan_count, 2);
+        assert_eq!(psm_oo.pool_origin, "O+O");
     }
 
     #[test]

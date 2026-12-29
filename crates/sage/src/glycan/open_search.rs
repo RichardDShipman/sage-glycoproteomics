@@ -27,11 +27,19 @@ pub struct OpenDeltaReport {
     pub named_recurrent_deltas: BTreeMap<String, usize>,
 }
 
-/// Annotate known biochemical delta masses within `±0.05 Da`.
+/// Annotate known biochemical delta masses within `±0.05 Da`, explicitly flagging
+/// the `0.0095 Da` phosphate/sulfate split when unresolved (`T19`).
 pub fn classify_known_delta(delta_da: f64) -> Option<&'static str> {
+    if (delta_da - 79.961573).abs() <= 0.05 {
+        return if (delta_da - 79.966331).abs() <= 0.003 {
+            Some("phosphate (+79.9663 Da)")
+        } else if (delta_da - 79.956815).abs() <= 0.003 {
+            Some("sulfate (+79.9568 Da)")
+        } else {
+            Some("phosphate_or_sulfate_ambiguous (+79.96 Da; 0.0095 Da split unresolved)")
+        };
+    }
     let candidates = [
-        (79.956815, "sulfate (+79.9568 Da)"),
-        (79.966331, "phosphate (+79.9663 Da)"),
         (-291.095417, "neuac_loss (-291.0954 Da)"),
         (0.984016, "deamidation (+0.9840 Da)"),
         (15.994915, "oxidation (+15.9949 Da)"),
@@ -238,7 +246,7 @@ pub fn search_spectrum_open_pass2(
                         score: (total_score * 100.0).round() / 100.0,
                         delta_score: 0.0,
                         discriminant_score: (total_score * 100.0).round() / 100.0,
-                        dissociation_mode: "open_pass2".to_string(),
+                        dissociation_mode: engine.params.fragmentation_mode.as_str().to_string(),
                         fucosylation_isomer: fucosylation_isomer.to_string(),
                         oxonium_isomer_ratio: (oxonium_isomer_ratio * 1000.0).round() / 1000.0,
                         hexnac_isomer: hexnac_isomer_lbl.to_string(),
@@ -316,7 +324,12 @@ mod tests {
 
     #[test]
     fn test_classify_known_delta() {
-        assert_eq!(classify_known_delta(79.957), Some("sulfate (+79.9568 Da)"));
+        assert_eq!(classify_known_delta(79.9568), Some("sulfate (+79.9568 Da)"));
+        assert_eq!(classify_known_delta(79.9663), Some("phosphate (+79.9663 Da)"));
+        assert_eq!(
+            classify_known_delta(79.9615),
+            Some("phosphate_or_sulfate_ambiguous (+79.96 Da; 0.0095 Da split unresolved)")
+        );
         assert_eq!(classify_known_delta(-291.095), Some("neuac_loss (-291.0954 Da)"));
         assert_eq!(classify_known_delta(12.345), None);
     }
