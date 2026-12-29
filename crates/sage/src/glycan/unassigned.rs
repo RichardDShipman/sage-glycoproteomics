@@ -1345,6 +1345,8 @@ mod tests {
             site_pair_localization_level: "SingleSite".to_string(),
             glycan_entry_id: Some(0),
             definition_level: "composition".to_string(),
+            linkage_class: "N".to_string(),
+            pool_origin: "N".to_string(),
         };
         let ev = evidence_from_fdr_rejection(&psm, DissociationMode::Hcd);
         assert_eq!(ev.killing_gate, KillingGate::FdrCut);

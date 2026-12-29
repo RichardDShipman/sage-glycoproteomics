@@ -806,10 +806,18 @@ pub struct GlycanPSMRecord {
     pub glycan_entry_id: Option<usize>,
     #[serde(default = "default_definition_level_str")]
     pub definition_level: String,
+    #[serde(default = "default_linkage_str")]
+    pub linkage_class: String,
+    #[serde(default)]
+    pub pool_origin: String,
 }
 
 fn default_definition_level_str() -> String {
     "composition".to_string()
+}
+
+fn default_linkage_str() -> String {
+    "both".to_string()
 }
 
 impl GlycanComposition {
@@ -1285,6 +1293,34 @@ impl RustGlycoSearchEngine {
             site_index,
             include_hex_hexnac,
             indexed_pep_mass,
+        )
+    }
+
+    /// Compute site-specific localization with explicit `glycan_count` (di-O pairs only when `>= 2`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn localize_glycosite_with_count(
+        seq: &str,
+        mode: GlycanMode,
+        active_mode: DissociationMode,
+        glycan: &GlycanComposition,
+        peaks: &[(f64, f64)],
+        frag_ppm: f64,
+        base_intensity: f64,
+        charge: u8,
+        fallback_site: usize,
+        glycan_count: u8,
+    ) -> (String, f64, String, usize) {
+        localization::localize_glycosite_with_count(
+            seq,
+            mode,
+            active_mode,
+            glycan,
+            peaks,
+            frag_ppm,
+            base_intensity,
+            charge,
+            fallback_site,
+            glycan_count,
         )
     }
 
@@ -1966,20 +2002,29 @@ impl RustGlycoSearchEngine {
                 }
 
                 let o_pool: &[IndexedGlycoPeptide] = if o_bleed { &[] } else { &self.o_peptides };
-                let pools: [&[IndexedGlycoPeptide]; 2] = if self.params.mode == GlycanMode::Both {
-                    match glycan_lc {
-                        library::LinkageClass::N => [&self.peptides, &[]],
-                        library::LinkageClass::O => [&[], o_pool],
-                        library::LinkageClass::Both => [&self.peptides, o_pool],
-                    }
-                } else {
-                    [&self.peptides, &[]]
-                };
+                let pool_pairs: [(library::LinkageClass, &[IndexedGlycoPeptide]); 2] =
+                    if self.params.mode == GlycanMode::Both {
+                        match glycan_lc {
+                            library::LinkageClass::N => {
+                                [(library::LinkageClass::N, &self.peptides), (library::LinkageClass::O, &[])]
+                            }
+                            library::LinkageClass::O => {
+                                [(library::LinkageClass::N, &[]), (library::LinkageClass::O, o_pool)]
+                            }
+                            library::LinkageClass::Both => {
+                                [(library::LinkageClass::N, &self.peptides), (library::LinkageClass::O, o_pool)]
+                            }
+                        }
+                    } else if self.params.mode == GlycanMode::OLinked {
+                        [(library::LinkageClass::O, &self.peptides), (library::LinkageClass::N, &[])]
+                    } else {
+                        [(library::LinkageClass::N, &self.peptides), (library::LinkageClass::O, &[])]
+                    };
 
                 // Search monoisotopic (0) and multi-isotopologue (-1, +1, +2, +3 C13) offsets
                 for &(iso_rung, iso_shift) in &iso_pairs {
                     let center_mass = target_pep_mass - iso_shift;
-                    for pool in pools {
+                    for (pool_tag, pool) in pool_pairs {
                         if pool.is_empty() {
                             continue;
                         }
@@ -2251,8 +2296,8 @@ impl RustGlycoSearchEngine {
                         }
 
                         // Score sequence-specific peptide backbone b/y, b/y+HexNAc (FR-GS-12),
-                        // and O-linked Core-1 b/y+HexHexNAc ions (FR-GS-14)
-                        let include_hex_hexnac = self.params.mode != GlycanMode::NLinked
+                        // and pool-constrained O-linked Core-1 b/y+HexHexNAc ions (A5 / T17)
+                        let include_hex_hexnac = pool_tag == library::LinkageClass::O
                             && glycan.hex >= 1
                             && glycan.hexnac >= 1;
                         let (by_score, by_matched) = Self::score_backbone_by_ions(
@@ -2432,10 +2477,15 @@ impl RustGlycoSearchEngine {
                                 "NonFucosylated"
                             };
 
+                            let loc_mode = if pool_tag == library::LinkageClass::O {
+                                GlycanMode::OLinked
+                            } else {
+                                GlycanMode::NLinked
+                            };
                             let (glycosite_pos, localization_prob, localization_level, _) =
-                                Self::localize_glycosite(
+                                Self::localize_glycosite_with_count(
                                     &pep.sequence,
-                                    self.params.mode,
+                                    loc_mode,
                                     active_mode,
                                     glycan,
                                     &peaks,
@@ -2443,6 +2493,7 @@ impl RustGlycoSearchEngine {
                                     base_intensity,
                                     charge,
                                     pep.site_index,
+                                    1,
                                 );
 
                             let (oxonium_isomer_ratio, hexnac_isomer_lbl) =
@@ -2548,6 +2599,8 @@ impl RustGlycoSearchEngine {
                                     .get(glycan_idx)
                                     .map(|e| e.definition_level.as_str().to_string())
                                     .unwrap_or_else(|| "composition".to_string()),
+                                linkage_class: glycan_lc.as_str().to_string(),
+                                pool_origin: pool_tag.as_str().to_string(),
                             });
                         }
                         }
@@ -2719,6 +2772,12 @@ impl RustGlycoSearchEngine {
                                     site_pair_localization_level: pair_lvl.to_string(),
                                     glycan_entry_id: None,
                                     definition_level: "composition".to_string(),
+                                    linkage_class: "multi".to_string(),
+                                    pool_origin: if pair.is_n_plus_o {
+                                        "N+O".to_string()
+                                    } else {
+                                        "O+O".to_string()
+                                    },
                                 });
                             }
                         }
@@ -3074,7 +3133,7 @@ mod tests {
             (b5_mass + 2.0 * HEXNAC_MASS + proton, 8500.0),
         ];
 
-        let (site_label, prob, level, _) = RustGlycoSearchEngine::localize_glycosite(
+        let (site_label, prob, level, _) = RustGlycoSearchEngine::localize_glycosite_with_count(
             seq,
             GlycanMode::OLinked,
             DissociationMode::SceHcd,
@@ -3084,10 +3143,26 @@ mod tests {
             10000.0,
             2,
             1,
+            2,
         );
         assert_eq!(site_label, "T2,S5");
         assert!(prob >= 0.75);
         assert_eq!(level, "Level1");
+
+        // Single-glycan HexNAc>=2 must NOT fabricate a di-O pair (T17 / A5).
+        let (single_label, _, _, _) = RustGlycoSearchEngine::localize_glycosite_with_count(
+            seq,
+            GlycanMode::OLinked,
+            DissociationMode::SceHcd,
+            &comp,
+            &peaks,
+            20.0,
+            10000.0,
+            2,
+            1,
+            1,
+        );
+        assert!(!single_label.contains(','), "single glycan fabricated pair: {single_label}");
     }
 
     #[test]
@@ -3149,6 +3224,8 @@ mod tests {
                 site_pair_localization_level: "SingleSite".to_string(),
                 glycan_entry_id: None,
                 definition_level: "composition".to_string(),
+                linkage_class: "N".to_string(),
+                pool_origin: "N".to_string(),
             });
         }
         for i in 0..6 {
@@ -3207,6 +3284,8 @@ mod tests {
                 site_pair_localization_level: "SingleSite".to_string(),
                 glycan_entry_id: None,
                 definition_level: "composition".to_string(),
+                linkage_class: "N".to_string(),
+                pool_origin: "N".to_string(),
             });
         }
         RustGlycoSearchEngine::compute_q_values(&mut psms);
@@ -4061,6 +4140,92 @@ mod tests {
         let nm = ev.near_miss.expect("near-miss candidate recorded");
         assert_eq!(nm.peptide.as_deref(), Some("AANASK"));
         assert_eq!(nm.composition.as_deref(), Some("Hex(5)HexNAc(2)"));
+    }
+
+    #[test]
+    fn test_t17_both_mode_o_pool_never_bleeds_onto_n_sequon() {
+        let pep_seq = "AANASSK"; // Has both N-sequon (N3) and S/T sites (S5, S6)
+        let pep_mass =
+            pep_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
+        let g_o = GlycanComposition::new(1, 1, 0, 0); // Core-1 O-glycan
+        let g_mass = g_o.monoisotopic_mass();
+        let precursor_mz = ((pep_mass + g_mass) / 2.0 + 1.00727646677) as f32;
+        let y0 = pep_mass + 1.00727646677;
+        let y1 = pep_mass + HEXNAC_MASS + 1.00727646677;
+        let b2 = (71.03711 + 71.03711) + 1.00727646677;
+        let b3 = (71.03711 + 71.03711 + 114.04293) + 1.00727646677;
+        let spec = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "scan=t17".to_string(),
+            file_id: 0,
+            scan_start_time: 5.0,
+            ion_injection_time: 1.0,
+            total_ion_current: 1000.0,
+            precursors: vec![crate::spectrum::Precursor {
+                mz: precursor_mz,
+                charge: Some(2),
+                intensity: Some(10000.0),
+                ..Default::default()
+            }],
+            masses: vec![
+                (138.0550 - 1.0072765) as f32,
+                (204.0867 - 1.0072765) as f32,
+                (366.1395 - 1.0072765) as f32,
+                (b2 - 1.0072765) as f32,
+                (b3 - 1.0072765) as f32,
+                (y0 - 1.0072765) as f32,
+                (y1 - 1.0072765) as f32,
+                700.0,
+            ],
+            intensities: vec![500.0, 1000.0, 500.0, 300.0, 350.0, 800.0, 900.0, 100.0],
+            charges: vec![1; 8],
+            mobilities: vec![],
+        };
+
+        let engine = RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::Both,
+                fragmentation_mode: DissociationMode::Hcd,
+                min_oxonium_intensity: 0.02,
+                require_core_fragments: true,
+                min_fragment_score: 5.0,
+                min_total_score: 10.0,
+                oxonium_triage: true,
+                precursor_tol_ppm: 15.0,
+                fragment_tol_ppm: 25.0,
+                ..Default::default()
+            },
+            glycans: vec![(
+                g_o,
+                g_mass,
+                g_o.to_verbose_string(),
+                "Core-1",
+                GlycanRole::Target,
+            )],
+            glycan_linkages: vec![library::LinkageClass::O],
+            glycan_entries: Vec::new(),
+            peptides: Vec::new(),
+            o_peptides: vec![IndexedGlycoPeptide {
+                mass: pep_mass,
+                sequence: pep_seq.to_string(),
+                proteins: "sp|P00001|TEST_HUMAN".to_string(),
+                decoy: false,
+                site_index: 4,
+            }],
+            y_index: Default::default(),
+            glytoucan_map: Default::default(),
+            library_report: library::LibraryLoadReport::default(),
+            multi_pairs: Vec::new(),
+        };
+
+        let psm = engine.search_spectrum(&spec, "t17.mgf").psm.expect("expected O-pool PSM");
+        assert_eq!(psm.linkage_class, "O");
+        assert_eq!(psm.pool_origin, "O");
+        assert!(
+            matches!(psm.glycosite_pos.chars().next(), Some('S' | 'T')),
+            "O-pool PSM bled onto N sequon: {}",
+            psm.glycosite_pos
+        );
     }
 
     #[test]

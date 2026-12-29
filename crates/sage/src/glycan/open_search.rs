@@ -255,6 +255,12 @@ pub fn search_spectrum_open_pass2(
                             .get(gi)
                             .map(|e| e.definition_level.as_str().to_string())
                             .unwrap_or_else(|| "composition".to_string()),
+                        linkage_class: engine
+                            .glycan_entries
+                            .get(gi)
+                            .map(|e| e.linkage_class.as_str().to_string())
+                            .unwrap_or_else(|| "both".to_string()),
+                        pool_origin: "N".to_string(),
                         ms1_intensity: (ms1_intensity * 10.0).round() / 10.0,
                         is_decoy: pep.decoy,
                         q_value: 1.0,

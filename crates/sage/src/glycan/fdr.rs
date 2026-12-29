@@ -61,10 +61,16 @@ fn default_lda_features() -> Vec<String> {
 }
 
 fn linkage_stratum(psm: &GlycanPSMRecord) -> &'static str {
-    if matches!(psm.glycosite_pos.chars().next(), Some('S' | 'T')) {
-        "O"
-    } else {
-        "N"
+    match psm.pool_origin.as_str() {
+        "O" | "O+O" => "O",
+        "N" | "N+O" => "N",
+        _ => {
+            if matches!(psm.glycosite_pos.chars().next(), Some('S' | 'T')) {
+                "O"
+            } else {
+                "N"
+            }
+        }
     }
 }
 
@@ -606,6 +612,8 @@ mod tests {
             site_pair_localization_level: "SingleSite".to_string(),
             glycan_entry_id: None,
             definition_level: "composition".to_string(),
+            linkage_class: "both".to_string(),
+            pool_origin: String::new(),
         }
     }
 
@@ -620,6 +628,18 @@ mod tests {
         assert_eq!(rep.strata.len(), 1);
         assert!(rep.strata[0].small_n_insufficient_decoys);
         assert_eq!(rep.estimator, FDR_ESTIMATOR_NAME);
+    }
+
+    #[test]
+    fn test_linkage_stratum_prefers_explicit_pool_origin() {
+        let mut p = make_psm("s1", "hcd", "N2", 200.0, 150.0, 10.0, false, 1);
+        p.pool_origin = "O".to_string();
+        assert_eq!(linkage_stratum(&p), "O");
+        p.pool_origin = "O+O".to_string();
+        assert_eq!(linkage_stratum(&p), "O");
+        p.pool_origin = "N".to_string();
+        p.glycosite_pos = "S5".to_string();
+        assert_eq!(linkage_stratum(&p), "N");
     }
 
     #[test]

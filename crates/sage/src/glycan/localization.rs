@@ -98,7 +98,9 @@ pub fn compute_oxonium_isomer_ratio(peaks: &[(f64, f64)], frag_ppm: f64) -> (f64
 
 /// Compute site-specific localization score, posterior probability, and O-Pair-style Level (FR-GS-13).
 /// Returns `(best_site_label, best_prob, level_str, best_site_index)`.
-pub fn localize_glycosite(
+/// Pairwise di-O `(s_a, s_b)` localization runs ONLY when `glycan_count >= 2 && mode == GlycanMode::OLinked`.
+#[allow(clippy::too_many_arguments)]
+pub fn localize_glycosite_with_count(
     seq: &str,
     mode: GlycanMode,
     active_mode: DissociationMode,
@@ -108,6 +110,7 @@ pub fn localize_glycosite(
     base_intensity: f64,
     charge: u8,
     fallback_site: usize,
+    glycan_count: u8,
 ) -> (String, f64, String, usize) {
     let sites = find_all_glycosylation_sites(seq, mode);
     if sites.is_empty() {
@@ -130,8 +133,8 @@ pub fn localize_glycosite(
     let proton = 1.00727646677;
     let h2o = 18.010564684;
 
-    // FR-GS-26: Pairwise (s_a, s_b) localization for di-O-glycopeptides (hexnac >= 2)
-    if mode != GlycanMode::NLinked && glycan.hexnac >= 2 && sites.len() >= 2 {
+    // FR-GS-26: Pairwise (s_a, s_b) localization strictly for di-O-glycopeptides (`glycan_count >= 2`)
+    if glycan_count >= 2 && mode == GlycanMode::OLinked && glycan.hexnac >= 2 && sites.len() >= 2 {
         let mut pair_list: Vec<((usize, char), (usize, char))> = Vec::new();
         let mut pair_scores: Vec<(f64, usize)> = Vec::new();
         for a in 0..sites.len() {
@@ -343,5 +346,32 @@ pub fn localize_glycosite(
         (best_prob * 1000.0).round() / 1000.0,
         level.to_string(),
         best_idx,
+    )
+}
+
+/// Convenience wrapper for single-glycan (`glycan_count == 1`) site localization.
+#[allow(clippy::too_many_arguments)]
+pub fn localize_glycosite(
+    seq: &str,
+    mode: GlycanMode,
+    active_mode: DissociationMode,
+    glycan: &GlycanComposition,
+    peaks: &[(f64, f64)],
+    frag_ppm: f64,
+    base_intensity: f64,
+    charge: u8,
+    fallback_site: usize,
+) -> (String, f64, String, usize) {
+    localize_glycosite_with_count(
+        seq,
+        mode,
+        active_mode,
+        glycan,
+        peaks,
+        frag_ppm,
+        base_intensity,
+        charge,
+        fallback_site,
+        1,
     )
 }

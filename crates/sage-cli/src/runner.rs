@@ -2383,6 +2383,8 @@ impl Runner {
             "site_glycan_assignments",
             "site_pair_localization_prob",
             "site_pair_localization_level",
+            "linkage_class",
+            "pool_origin",
         ]);
         wtr.write_byte_record(&headers)?;
 
@@ -2445,6 +2447,8 @@ impl Runner {
             rec.push_field(p.site_glycan_assignments.as_bytes());
             rec.push_field(format!("{:.3}", p.site_pair_localization_prob).as_bytes());
             rec.push_field(p.site_pair_localization_level.as_bytes());
+            rec.push_field(p.linkage_class.as_bytes());
+            rec.push_field(p.pool_origin.as_bytes());
             wtr.write_byte_record(&rec)?;
         }
 
