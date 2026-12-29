@@ -153,7 +153,7 @@ fn main() -> anyhow::Result<()> {
             Arg::new("disable-telemetry")
                 .long("disable-telemetry-i-dont-want-to-improve-sage")
                 .action(clap::ArgAction::SetFalse)
-                .help("Disable sending telemetry data"),
+                .help("Disable anonymous run telemetry (enabled by default; sends version, counts, runtime, OS, RAM, CPU count to telemetry.lazear.org)"),
         )
         .arg(
             Arg::new("stack-size")
@@ -194,9 +194,17 @@ fn main() -> anyhow::Result<()> {
 
     let input = Input::from_arguments(matches)?;
 
-    let runner = input
+    let mut runner = input
         .build()
         .and_then(|parameters| Runner::new(parameters, parallel))?;
+    runner.set_telemetry_enabled(send_telemetry);
+    if send_telemetry {
+        log::info!(
+            "Telemetry: enabled (pass --disable-telemetry-i-dont-want-to-improve-sage to opt out)"
+        );
+    } else {
+        log::info!("Telemetry: disabled");
+    }
 
     let tel = runner.run(parallel, parquet)?;
 

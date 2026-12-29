@@ -33,6 +33,7 @@ pub struct Runner {
     /// Total MS2 spectra searched (summed over all chunks), reported in telemetry
     spectra_searched: AtomicUsize,
     preflight_estimate: Option<sage_core::glycan::preflight::PreflightEstimate>,
+    telemetry_enabled: bool,
 }
 
 #[derive(Default)]
@@ -89,6 +90,10 @@ impl FromIterator<RawSpectrum> for RawSpectrumAccumulator {
 }
 
 impl Runner {
+    pub fn set_telemetry_enabled(&mut self, enabled: bool) {
+        self.telemetry_enabled = enabled;
+    }
+
     pub fn new(parameters: Search, parallel: usize) -> anyhow::Result<Self> {
         let mut parameters = parameters.clone();
         let start = Instant::now();
@@ -243,6 +248,7 @@ impl Runner {
                             start,
                             spectra_searched: AtomicUsize::new(0),
                             preflight_estimate: None,
+                            telemetry_enabled: false,
                         };
                         let peptides = mini_runner.prefilter_peptides(parallel, fasta);
                         parameters.database.clone().build_from_peptides(peptides)
@@ -276,6 +282,7 @@ impl Runner {
             start,
             spectra_searched: AtomicUsize::new(0),
             preflight_estimate,
+            telemetry_enabled: true,
         })
     }
 
@@ -1990,6 +1997,8 @@ impl Runner {
         parallel: usize,
         parquet: bool,
     ) -> anyhow::Result<telemetry::Telemetry> {
+        let glycan_mode_warnings =
+            super::input::validate_glycan_mode_compatibility(&self.parameters, parquet)?;
         let engine_start = Instant::now();
         let glyco_engine = sage_core::glycan::RustGlycoSearchEngine::try_from_database(
             glycan_params.clone(),
@@ -2265,10 +2274,10 @@ impl Runner {
             Vec::new()
         };
 
-        let sage_tsv_path = self.write_features(&unoccupied_1pct, &filenames)?;
-        self.parameters.output_paths.push(sage_tsv_path);
-
         if glycan_params.include_unoccupied {
+            let sage_tsv_path = self.write_features(&unoccupied_1pct, &filenames)?;
+            self.parameters.output_paths.push(sage_tsv_path);
+
             let occ_csv_path = self.write_site_occupancy_summary(&target_psms, &unoccupied_1pct, glycan_params.mode)?;
             self.parameters.output_paths.push(occ_csv_path);
         }
@@ -2293,6 +2302,7 @@ impl Runner {
             &tsv_sha256,
             &glyco_engine.library_report,
             &fdr_audit,
+            &glycan_mode_warnings,
         )?;
         self.parameters.output_paths.push(meta_path);
 
@@ -2698,6 +2708,7 @@ impl Runner {
         tsv_sha256: &str,
         library_report: &sage_core::glycan::library::LibraryLoadReport,
         fdr_audit: &sage_core::glycan::fdr::FdrAuditReport,
+        glycan_mode_warnings: &[String],
     ) -> anyhow::Result<Url> {
         let path = self.make_path("run_metadata.json");
         let uniq_peptides: HashSet<&str> = psms.iter().map(|p| p.peptide.as_str()).collect();
@@ -2875,6 +2886,19 @@ impl Runner {
                     .unwrap_or(0.0)
             };
             obj.insert("peak_rss_mb".to_string(), serde_json::json!(peak_rss_mb));
+            obj.insert(
+                "forced_overrides".to_string(),
+                serde_json::json!({
+                    "deisotope_requested": self.parameters.deisotope,
+                    "deisotope_effective": false,
+                    "max_peaks_requested": self.parameters.max_peaks,
+                    "max_peaks_effective": self.parameters.max_peaks.max(2000),
+                    "ms1_retention_effective": true,
+                    "protein_grouping_ignored_in_glycan_mode": self.parameters.protein_grouping,
+                    "glycan_mode_warnings": glycan_mode_warnings,
+                    "telemetry_enabled": self.telemetry_enabled,
+                }),
+            );
         }
 
         let bytes = serde_json::to_vec_pretty(&meta)?;

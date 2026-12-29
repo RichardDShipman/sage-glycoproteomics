@@ -854,6 +854,74 @@ mod test {
         let serialized = serde_json::to_value(&search).unwrap();
         assert_eq!(serialized["write_matched_ions"], serde_json::json!(false));
     }
+
+    #[test]
+    fn test_glycan_mode_compatibility_errors_and_warnings() {
+        let base = Input::from_json_value(minimal_valid_config()).unwrap().build().unwrap();
+        let warns = validate_glycan_mode_compatibility(&base, false).expect("standard HGI passes");
+        assert!(warns.is_empty(), "{warns:?}");
+
+        assert!(validate_glycan_mode_compatibility(&base, true).is_err());
+
+        let mut pin = base.clone();
+        pin.write_pin = true;
+        assert!(validate_glycan_mode_compatibility(&pin, false).is_err());
+
+        let mut lfq = base.clone();
+        lfq.quant.lfq = true;
+        assert!(validate_glycan_mode_compatibility(&lfq, false).is_err());
+
+        let mut tmt = base.clone();
+        tmt.quant.tmt = Some(sage_core::tmt::Isobaric::Tmt16);
+        assert!(validate_glycan_mode_compatibility(&tmt, false).is_err());
+
+        let mut warn_cfg = base;
+        warn_cfg.chimera = true;
+        warn_cfg.write_report = true;
+        warn_cfg.annotate_matches = true;
+        let warns2 = validate_glycan_mode_compatibility(&warn_cfg, false).unwrap();
+        assert_eq!(warns2.len(), 3, "{warns2:?}");
+    }
+}
+
+/// Validate compatibility between `--glycan` mode and base-Sage options (`T21`).
+/// Hard-errors on unsupported output/quant pipelines and returns non-fatal warnings for ignored flags.
+pub fn validate_glycan_mode_compatibility(
+    params: &Search,
+    parquet: bool,
+) -> anyhow::Result<Vec<String>> {
+    if params.glycan.is_none() {
+        return Ok(Vec::new());
+    }
+    if parquet {
+        anyhow::bail!("--parquet is not supported in --glycan mode");
+    }
+    if params.write_pin {
+        anyhow::bail!("write_pin / --write-pin is not supported in --glycan mode");
+    }
+    if params.quant.lfq {
+        anyhow::bail!("quant.lfq is not supported in --glycan mode");
+    }
+    if params.quant.tmt.is_some() {
+        anyhow::bail!("quant.tmt is not supported in --glycan mode");
+    }
+    let mut warnings = Vec::new();
+    if params.chimera {
+        warnings.push("chimera=true is ignored in --glycan mode".to_string());
+    }
+    if params.write_report {
+        warnings.push("write_report=true is ignored in --glycan mode".to_string());
+    }
+    if params.annotate_matches {
+        warnings.push(
+            "annotate_matches=true is ignored in --glycan mode (use --write-matched-ions instead)"
+                .to_string(),
+        );
+    }
+    for w in &warnings {
+        log::warn!("{w}");
+    }
+    Ok(warnings)
 }
 
 /// Validate numeric bounds on `GlycanOptions` before conversion (fail loud, never clamp silently).
