@@ -1,7 +1,8 @@
-//! Workstream H (`T08`): Error control — L2-regularized 10-feature diagonal Fisher discriminant,
-//! stratified 2D peptide+glycan FDR (`dissociation_mode x linkage x occupancy_class`),
-//! Jeffreys continuity correction `(D+0.5)/(T+0.5)` across all strata (never emitting `q=0` as
-//! confidence), tie-block scoring, and full per-stratum audit for MIRAGE `run_metadata.json`.
+//! Workstream H (`T08` + small-n decoy tail): Error control — L2-regularized 10-feature diagonal
+//! Fisher discriminant, stratified 2D peptide+glycan FDR (`dissociation_mode x linkage x occupancy_class`),
+//! Jeffreys continuity correction `(D+0.5)/(T+0.5)` paired with a conservative Gumbel decoy-tail
+//! estimator in the `D == 0 && T < 50` upper tail (never emitting `q = 0.0`), tie-block scoring,
+//! and full per-stratum audit for MIRAGE `run_metadata.json`.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +10,85 @@ use serde::{Deserialize, Serialize};
 
 use super::GlycanPSMRecord;
 
-pub const FDR_ESTIMATOR_NAME: &str = "jeffreys_continuity_corrected_(D+0.5)/(T+0.5)";
+pub const FDR_ESTIMATOR_NAME: &str =
+    "jeffreys_(D+0.5)/(T+0.5)_with_conservative_gumbel_decoy_tail_small_n";
+
+/// Conservative Gumbel right-tail fit over a stratum's decoy score distribution.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GumbelDecoyTail {
+    pub mu: f64,
+    pub beta: f64,
+    pub max_decoy: f64,
+    pub n_decoys: usize,
+}
+
+impl GumbelDecoyTail {
+    /// Right-tail survival probability `P(S >= s)` computed without cancellation.
+    #[inline]
+    pub fn survival(&self, s: f64) -> f64 {
+        let z = (s - self.mu) / self.beta;
+        if z > 700.0 {
+            0.0
+        } else if z > 35.0 {
+            (-z).exp()
+        } else {
+            (-(-(-z).exp()).exp_m1()).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Expected decoy count at or above score `s`.
+    #[inline]
+    pub fn expected_decoys(&self, s: f64) -> f64 {
+        (self.n_decoys as f64) * self.survival(s)
+    }
+}
+
+/// Fit a conservative Gumbel upper-tail null model from decoy scores (`n >= 50`).
+/// Anchors `beta` to the larger of method-of-moments and empirical `q95 - q50`,
+/// and anchors `mu` on `q95` (robust against a single extreme decoy outlier).
+pub fn fit_conservative_gumbel_tail(decoy_scores: &[f64]) -> Option<GumbelDecoyTail> {
+    let n = decoy_scores.len();
+    if n < 50 {
+        return None;
+    }
+    let mut sorted: Vec<f64> = decoy_scores
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
+    if sorted.len() < 50 {
+        return None;
+    }
+    let n_eff = sorted.len();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let mean = sorted.iter().sum::<f64>() / (n_eff as f64);
+    let var = sorted
+        .iter()
+        .map(|&x| {
+            let d = x - mean;
+            d * d
+        })
+        .sum::<f64>()
+        / (n_eff as f64);
+    let std = var.sqrt();
+    let q50 = sorted[n_eff / 2];
+    let q95 = sorted[((n_eff - 1) * 95) / 100];
+    let max_decoy = sorted[n_eff - 1];
+
+    let beta_mom = (6.0_f64.sqrt() / std::f64::consts::PI) * std;
+    let mu_mom = mean - 0.577_215_664_9 * beta_mom;
+    // Gumbel quantiles: z_95 = 2.970195, z_50 = 0.366513, diff = 2.603682.
+    let beta_tail = (q95 - q50) / 2.603_68;
+    let beta = beta_mom.max(beta_tail).max(1e-6);
+    let mu = mu_mom.max(q95 - 2.970_195 * beta);
+
+    Some(GumbelDecoyTail {
+        mu,
+        beta,
+        max_decoy,
+        n_decoys: n_eff,
+    })
+}
 
 /// Per-stratum FDR and small-n diagnostic summary recorded inside `FdrAuditReport`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -25,6 +104,12 @@ pub struct FdrStratumAudit {
     pub pass_joint_1pct: usize,
     pub q0_count: usize,
     pub entrapment_count: usize,
+    #[serde(default)]
+    pub decoy_tail_used: bool,
+    #[serde(default)]
+    pub decoy_tail_mu: Option<f64>,
+    #[serde(default)]
+    pub decoy_tail_beta: Option<f64>,
 }
 
 /// Summary of FDR, entrapment, hypothesis-class mixture, and localization FLR for MIRAGE `run_metadata.json`.
@@ -398,8 +483,26 @@ fn compute_single_stratum_q_values(
     }
 
     // Primary Target-Decoy q-value ranked by `discriminant_score` with tie blocks.
-    // ALWAYS apply Jeffreys continuity correction `(D + 0.5) / (T + 0.5)` and round up to 5dp
-    // so exact `q = 0.0` is never emitted as confidence on any regime, linkage, or small-n stratum.
+    // Uses Jeffreys `(D + 0.5) / (T + 0.5)` whenever the clean upper tail has `>= 50` targets.
+    // Only when `t_clean < 50` (small-n strata such as serum/plasma O-linked) does it pair with
+    // a conservative Gumbel decoy-tail estimate for `D == 0 && score > max_decoy` (floor 0.00001).
+    let decoy_ds: Vec<f64> = psms
+        .iter()
+        .filter(|p| p.is_decoy)
+        .map(|p| p.discriminant_score)
+        .collect();
+    let pep_tail = fit_conservative_gumbel_tail(&decoy_ds);
+    let t_clean_pep = pep_tail
+        .as_ref()
+        .map(|tail| {
+            psms.iter()
+                .filter(|p| !p.is_decoy && p.discriminant_score > tail.max_decoy)
+                .count()
+        })
+        .unwrap_or(usize::MAX);
+    let use_pep_tail = t_clean_pep > 0 && t_clean_pep < 50;
+    let mut decoy_tail_used = false;
+
     psms.sort_by(|a, b| b.discriminant_score.total_cmp(&a.discriminant_score));
     let mut targets = 0usize;
     let mut decoys = 0usize;
@@ -415,10 +518,32 @@ fn compute_single_stratum_q_values(
             }
             j += 1;
         }
-        let fdr = if targets == 0 {
+        let jeffreys = if targets == 0 {
             1.0
         } else {
             (((decoys as f64) + 0.5) / ((targets as f64) + 0.5)).min(1.0)
+        };
+        let fdr = if targets == 0 {
+            1.0
+        } else if use_pep_tail && decoys == 0 {
+            if let Some(ref tail) = pep_tail {
+                if block_score > tail.max_decoy {
+                    let d_hat = tail.expected_decoys(block_score);
+                    let tail_fdr = (d_hat / (targets as f64)).clamp(0.00001, 1.0);
+                    if tail_fdr < jeffreys {
+                        decoy_tail_used = true;
+                        tail_fdr
+                    } else {
+                        jeffreys
+                    }
+                } else {
+                    jeffreys
+                }
+            } else {
+                jeffreys
+            }
+        } else {
+            jeffreys
         };
         for psm in &mut psms[i..j] {
             psm.q_value = fdr;
@@ -432,11 +557,12 @@ fn compute_single_stratum_q_values(
         } else {
             psm.q_value = min_q;
         }
-        psm.q_value = ((psm.q_value * 100000.0).ceil() / 100000.0).min(1.0);
+        psm.q_value = ((psm.q_value * 100000.0).ceil() / 100000.0).clamp(0.00001, 1.0);
     }
 
     // Empirical 2D Glycan-Axis FDR using paired random-shift glycan decoys (FR-GS-23/28)
-    // with Jeffreys continuity correction and tie blocks.
+    // with Jeffreys continuity correction, conservative small-n Gumbel decoy tail, and
+    // tie-block reverse monotone sweep (low glycan scores never inherit high-score q-values).
     let mut target_glycan_scores: Vec<f64> = psms
         .iter()
         .filter(|p| !p.is_decoy)
@@ -449,6 +575,17 @@ fn compute_single_stratum_q_values(
         .collect();
     target_glycan_scores.sort_by(|a, b| a.total_cmp(b));
     decoy_glycan_scores.sort_by(|a, b| a.total_cmp(b));
+    let gly_tail = fit_conservative_gumbel_tail(&decoy_glycan_scores);
+    let t_clean_gly = gly_tail
+        .as_ref()
+        .map(|tail| {
+            target_glycan_scores
+                .iter()
+                .filter(|&&s| s > tail.max_decoy)
+                .count()
+        })
+        .unwrap_or(usize::MAX);
+    let use_gly_tail = t_clean_gly > 0 && t_clean_gly < 50;
 
     if !decoy_glycan_scores.is_empty() && !target_glycan_scores.is_empty() {
         for psm in psms.iter_mut() {
@@ -457,37 +594,50 @@ fn compute_single_stratum_q_values(
             let t_above = (target_glycan_scores.len()
                 - target_glycan_scores.partition_point(|&s| s < psm.glycan_score))
             .max(1);
-            let gfdr = (((d_above as f64) + 0.5) / ((t_above as f64) + 0.5)).min(1.0);
-            psm.glycan_q_value = ((gfdr * 1e5).ceil() / 1e5).min(1.0);
+            let jeffreys = (((d_above as f64) + 0.5) / ((t_above as f64) + 0.5)).min(1.0);
+            let gfdr = if use_gly_tail && d_above == 0 {
+                if let Some(ref tail) = gly_tail {
+                    if psm.glycan_score > tail.max_decoy {
+                        let d_hat = tail.expected_decoys(psm.glycan_score);
+                        let tail_fdr = (d_hat / (t_above as f64)).clamp(0.00001, 1.0);
+                        if tail_fdr < jeffreys {
+                            decoy_tail_used = true;
+                            tail_fdr
+                        } else {
+                            jeffreys
+                        }
+                    } else {
+                        jeffreys
+                    }
+                } else {
+                    jeffreys
+                }
+            } else {
+                jeffreys
+            };
+            psm.glycan_q_value = ((gfdr * 1e5).ceil() / 1e5).clamp(0.00001, 1.0);
         }
         let mut order: Vec<usize> = (0..psms.len()).collect();
         order.sort_by(|&a, &b| psms[b].glycan_score.total_cmp(&psms[a].glycan_score));
-        let mut min_gq = 1.0_f64;
-        let mut oi = 0usize;
-        while oi < order.len() {
-            let block_gscore = psms[order[oi]].glycan_score;
-            let mut oj = oi;
-            let mut block_min = min_gq;
-            while oj < order.len() && psms[order[oj]].glycan_score == block_gscore {
-                if psms[order[oj]].glycan_q_value < block_min {
-                    block_min = psms[order[oj]].glycan_q_value;
-                }
-                oj += 1;
-            }
-            for &idx in &order[oi..oj] {
-                psms[idx].glycan_q_value = block_min;
-            }
-            min_gq = block_min;
-            oi = oj;
-        }
-        // Re-apply reverse monotone sweep so lower scores never have lower q than higher scores.
+        // Pure tie-block reverse monotone sweep (lowest glycan_score -> highest glycan_score).
         let mut rev_min = 1.0_f64;
-        for &idx in order.iter().rev() {
-            if psms[idx].glycan_q_value < rev_min {
-                rev_min = psms[idx].glycan_q_value;
-            } else {
-                psms[idx].glycan_q_value = rev_min;
+        let mut ri = order.len();
+        while ri > 0 {
+            let block_gscore = psms[order[ri - 1]].glycan_score;
+            let mut rj = ri;
+            let mut block_raw_min = rev_min;
+            while rj > 0 && psms[order[rj - 1]].glycan_score == block_gscore {
+                let q = psms[order[rj - 1]].glycan_q_value;
+                if q < block_raw_min {
+                    block_raw_min = q;
+                }
+                rj -= 1;
             }
+            for &idx in &order[rj..ri] {
+                psms[idx].glycan_q_value = block_raw_min;
+            }
+            rev_min = block_raw_min;
+            ri = rj;
         }
     } else {
         for psm in psms.iter_mut() {
@@ -539,6 +689,9 @@ fn compute_single_stratum_q_values(
         pass_joint_1pct: report.pass_joint_1pct,
         q0_count,
         entrapment_count: report.neugc_entrapment_count,
+        decoy_tail_used,
+        decoy_tail_mu: pep_tail.as_ref().map(|t| (t.mu * 100.0).round() / 100.0),
+        decoy_tail_beta: pep_tail.as_ref().map(|t| (t.beta * 100.0).round() / 100.0),
     });
     report
 }
@@ -703,5 +856,83 @@ mod tests {
         assert!(keys.contains(&"hcd:N:multi_2plus"), "missing multi_2plus stratum: {keys:?}");
         assert_eq!(rep.n_targets, 165);
         assert_eq!(rep.n_decoys, 6);
+    }
+
+    #[test]
+    fn test_gumbel_decoy_tail_recovers_small_n_high_sigma_without_q_zero() {
+        let mut psms: Vec<GlycanPSMRecord> = Vec::new();
+        // 400 decoys spanning [100..300] (mean ~200, std ~58)
+        for i in 0..400 {
+            let ds = 100.0 + (i as f64) * 0.5;
+            psms.push(make_psm(&format!("d{i}"), "hcd", "S4", ds, 50.0, 20.0 + (i % 40) as f64, true, 1));
+        }
+        // 8 genuine O-linked outliers well above decoy tail (scores 950..1200)
+        for i in 0..8 {
+            let ds = 950.0 + (i as f64) * 35.0;
+            psms.push(make_psm(&format!("t{i}"), "hcd", "S4", ds, 400.0, 30.0, false, 1));
+        }
+        // 60 background targets inside the decoy bulk so decoy_glycan_scores.len() >= 50
+        for i in 0..60 {
+            let ds = 120.0 + (i as f64) * 2.0;
+            psms.push(make_psm(&format!("b{i}"), "hcd", "S4", ds, 35.0, 20.0 + (i % 30) as f64, false, 1));
+        }
+        let rep = compute_q_values_with_audit(&mut psms);
+        let passing: Vec<&GlycanPSMRecord> = psms
+            .iter()
+            .filter(|p| !p.is_decoy && p.q_value <= 0.01 && p.glycan_q_value <= 0.01)
+            .collect();
+        assert_eq!(passing.len(), 8, "expected all 8 high-sigma O targets to pass, got {}", passing.len());
+        assert!(passing.iter().all(|p| p.q_value >= 0.00001 && p.glycan_q_value >= 0.00001));
+        assert!(rep.strata[0].decoy_tail_used);
+        assert_eq!(rep.strata[0].q0_count, 0);
+    }
+
+    #[test]
+    fn test_gumbel_decoy_tail_rejects_overlapping_noise() {
+        let mut psms: Vec<GlycanPSMRecord> = Vec::new();
+        for i in 0..400 {
+            let ds = 100.0 + (i as f64) * 0.5; // max_decoy = 299.5, std ~57.8
+            psms.push(make_psm(&format!("d{i}"), "cid", "N2", ds, 50.0, 40.0, true, 1));
+        }
+        // 10 noise targets, max target barely above max_decoy (~0.2 * sigma)
+        for i in 0..10 {
+            let ds = 220.0 + (i as f64) * 10.0; // max = 310.0
+            psms.push(make_psm(&format!("n{i}"), "cid", "N2", ds, 52.0, 42.0, false, 1));
+        }
+        let rep = compute_q_values_with_audit(&mut psms);
+        assert_eq!(rep.pass_joint_1pct, 0, "overlapping noise must not pass 1% FDR");
+        assert!(psms.iter().all(|p| p.q_value >= 0.00001 && p.glycan_q_value >= 0.00001));
+    }
+
+    #[test]
+    fn test_large_n_matches_jeffreys() {
+        let mut psms: Vec<GlycanPSMRecord> = Vec::new();
+        for i in 0..100 {
+            psms.push(make_psm(&format!("d{i}"), "hcd", "N2", 50.0 + (i as f64), 30.0, 10.0, true, 1));
+        }
+        for i in 0..80 {
+            psms.push(make_psm(&format!("t{i}"), "hcd", "N2", 500.0 + (i as f64) * 2.0, 200.0, 15.0, false, 1));
+        }
+        compute_q_values_with_audit(&mut psms);
+        let expected = ((0.5_f64 / 80.5_f64) * 1e5).ceil() / 1e5;
+        let top = psms.iter().find(|p| p.scan == "t79").unwrap();
+        assert_eq!(top.q_value, expected);
+    }
+
+    #[test]
+    fn test_glycan_axis_reverse_monotone_sweep() {
+        let mut psms: Vec<GlycanPSMRecord> = Vec::new();
+        // 60 targets with high glycan score (250) and 10 targets with very low glycan score (5)
+        for i in 0..60 {
+            psms.push(make_psm(&format!("hi{i}"), "hcd", "N2", 600.0 + (i as f64), 250.0, 20.0, false, 1));
+        }
+        for i in 0..10 {
+            psms.push(make_psm(&format!("lo{i}"), "hcd", "N2", 500.0 + (i as f64), 5.0, 50.0, false, 1));
+        }
+        compute_q_values_with_audit(&mut psms);
+        let hi_q = psms.iter().find(|p| p.scan == "hi0").unwrap().glycan_q_value;
+        let lo_q = psms.iter().find(|p| p.scan == "lo0").unwrap().glycan_q_value;
+        assert!(hi_q <= 0.01, "expected high glycan score to pass, got {hi_q}");
+        assert!(lo_q > hi_q && lo_q > 0.1, "low glycan score must not inherit hi_q: lo_q={lo_q}, hi_q={hi_q}");
     }
 }
