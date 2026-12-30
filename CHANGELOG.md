@@ -37,14 +37,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **N/O pool isolation & localization (`T07`, `T17`, `T19`):** Gated `Hex>=3 && HexNAc>=4` N-core bleed out of `o_linked` and `o_peptides` in `both`; added pool-constrained Core-1 scoring/localization; gated pairwise di-O strictly on `glycan_count >= 2 && OLinked`; fixed O-only `O+O` pool; made `N+O` site selection prefer non-sequon S/T over sequon `ni+2`; preserved `FucosylationIsomer::Unassigned` in closed search; keyed `site_occupancy_summary.csv` by `(file, peptide)` with honest `occupied_ms1_xic`/`unoccupied_ms2_tic`/`NA_cross_domain`.
 - **Library provenance & modification/decoy honesty (`T18`, `T20`):** Strict role/linkage parsing (`InvalidRole`/`InvalidLinkageClass`), stable `entry_id` after deterministic sort, canonical SHA-256 verification for programmatic presets, 1:1 `glycan_entries` without N/O collapse, propagated `definition_level` (no hard-coded `"composition"`), unsupported modification warnings in `preflight.rs`, `merge_protein_lists()` on dedup, and explicit `"Decoy"` / `"JunctionUnlocalized"` (`prob=0.0`) localization labels.
 
-### Empirical Verification Highlights *(post-revert note)*
-- **Revert note (`2026-12-30`):** Earlier `T13` numbers above reflected `T08` (`55d8ebe`..`7ba98f1`). With `crates/sage/src/glycan/fdr.rs` restored to `v0.1.11` (`ffbb063`), `v0.1.12-rc` matches `v0.1.11` O-glycan recovery and FDR behavior while preserving `T01–T07`, `T09–T12`, `T15–T21`, and the `29`-column `results.sage_glycoproteomics.unassigned_spectra.tsv` output layer.
+### Empirical Verification Highlights (`223/223` cargo tests after `d4403a4` revert)
 - **CLI fail-loud negative checks:** `5/5` passed (`unassigned_specta`, `--unassigned-spectra` without `--glycan`, `max_glycans=3`, `--parquet`, `semi_enzymatic=true` pre-flight refusal).
-- **HGI `PXD024101` two-tier audit (`635`-row frozen `v0.1.11` vs `647`-row default, list off):**
-  - `A_hcd`: `225` PSMs (`635`, `N=225/O=0`, `13.71 s`) vs `227` PSMs (`647`, `+2/-0`, `1` `Pho(1)` scan `11378`, `entrapment=0`, `q0=0`).
-  - `B_hcd`: `254` PSMs (`635`, `N=254/O=0`, `15.38 s`) vs `257` PSMs (`647`, `+3/-0`, `1` `Pho(2)` scan `8033` lacking `m/z 243.0269`, `entrapment=0`, `q0=0`).
-- **List-on determinism & `D2` (`A_hcd`, `647`-row):** PSMs and matched ions byte-identical to list-off; run 1 and run 2 unassigned outputs byte-identical (`identified=227`, `listed=4,096`, `no_evidence=4,414`, `unjudgeable=0` / `8,737`, `fer=0.01355` for both `decoy_control=true` at `14.47–14.74 s` and `false` at `14.73 s`; shifted-oxonium null rate `6e-05` when enabled).
-- **Other local regimes (`647`-row, list-on):** `A_cid` `0` PSM (`189.82 s`, `1.29×` vs `T00`, `q0=0`, `listed=2,647`); `A_etcid` native `etcid` `0` PSM (`474.34 s`, `oxonium_b_zero=0`, `oxonium_b_empty=2,609`, `listed=2,615`); `B_ethcd` `186` PSM (`N=186/O=0`, `1` `Pho(1)` scan `2617`, `471.47 s`, `1.17×` vs `T00`, `entrapment=0`, `q0=0`, `listed=2,799`); `PXD018920` `aAGPgal` `o_linked` `tryp` `0` PSM (`bleed=0`, `q0=0`, `balanced=true`), `chymo` `82` PSM (`O=82/N=0`, `pool_origin=O`, `bleed=0`, `q0=0`, `balanced=true`).
+- **Post-revert `v0.1.11` O-glycan parity verification (`d4403a4`, `crates/sage/src/glycan/fdr.rs` restored from `ffbb063`):**
+  - `HGI_A_hcd_n_linked`: `224` PSMs (`N=224/O=0`, `ent=0`, `q0=0`, `8.7 s`)
+  - `HGI_A_hcd_o_linked`: `5` PSMs (`N=0/O=5`, `ent=0`, `q0=5`, `5.1 s`)
+  - `HGI_A_hcd_both`: `190` PSMs (`N=181/O=9`, `ent=0`, `q0=0`, `13.7 s`)
+  - `HGI_B_hcd_o_linked`: `6` PSMs (`N=0/O=6`, `ent=0`, `q0=6`, `5.1 s`)
+  - `timsTOF_1691_o_linked`: `3` PSMs (`N=0/O=3`, `ent=0`, `q0=3`, `46.1 s`)
+- **Prior `T13` list-on determinism & `D2` (`A_hcd`, `647`-row):** PSMs and matched ions byte-identical to list-off; run 1 and run 2 unassigned outputs byte-identical (`identified=227`, `listed=4,096`, `no_evidence=4,414`, `unjudgeable=0` / `8,737`, `fer=0.01355` for both `decoy_control=true` at `14.47–14.74 s` and `false` at `14.73 s`; shifted-oxonium null rate `6e-05` when enabled).
+- **Documentation & schema refresh (`2026-12-30`):** Rewrote `README.md`, aligned `examples/tutorial.md`, `CHANGELOG.md`, and `CITATION.cff` with the `29`-column `results.sage_glycoproteomics.unassigned_spectra.tsv` schema, `647`-row default DB, native `etcid`, 10-feature diagonal Fisher LDA, and `v0.1.11` `fdr.rs` revert.
 - **Pending off-laptop (`[!]`):** `PXD010333` (`D6` empirical `m/z 243.0269` check), `PXD025859`, `PXD028484`, `PXD037755`, `PXD044641`, `PXD047517`, `PXD041642`.
 
 ## [v0.1.11] - 2026-12-24

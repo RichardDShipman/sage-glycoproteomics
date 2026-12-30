@@ -1,6 +1,6 @@
 # Sage-Glycoproteomics Tutorial & Walkthrough
 
-This tutorial demonstrates how to run intact N-linked and O-linked glycopeptide identification using **Sage-Glycoproteomics** across HCD/sceHCD, EThcD/ETD, ion-trap CID, and Bruker `timsTOF-PASEF` datasets.
+This tutorial demonstrates how to run intact N-linked and O-linked glycopeptide identification using **Sage-Glycoproteomics** across HCD/sceHCD, EThcD/ETciD/ETD, ion-trap CID, and Bruker `timsTOF-PASEF` datasets.
 
 ---
 
@@ -56,7 +56,7 @@ sage-glycoproteomics config.json sample.mzML --glycan --fragmentation sce_hcd -o
 2. **18-Plex Oxonium Triage:** Each MS2 spectrum is scanned for 18 diagnostic carbohydrate oxonium ions (`m/z` 127.0500–657.2349), including `NeuAc` (`292.103`/`274.092`) vs. `NeuGc` (`308.098`/`290.087`) consistency.
 3. **Precursor Deconvolution & $Y$-Ion Screening:** Target peptide masses are computed via $\vec{M}_{\text{target}} = M_{\text{neutral}} - \vec{M}_{\text{glycan}}$ across monoisotopic and isotopologue offsets and queried via $O(\log N)$ binary search.
 4. **Regime-Aware Fragment Scoring:** Core $Y$-ions ($Y_0, Y_1, Y_{1+\text{Fuc}}, Y_2, Y_{\text{core}}$), windowed $b/y$ peptide backbone ions, complementary $b_i + y_{n-i}$ cleavage pairs, and (for `EThcD`/`ETD`) glycan-retaining $c/z^\bullet$ ions are scored.
-5. **2-Pass LDA & Joint 2D FDR:** A 2-pass Fisher-style discriminant rescores PSMs alongside per-scan randomized decoy $Y$-ion shifting using Jeffreys continuity-corrected `(D + 0.5) / (T + 0.5)` rounded up at 5 decimal places (never emitting `q = 0`) across `dissociation_mode × linkage × occupancy_class` strata (`q_value <= 0.01`, `glycan_q_value <= 0.01`).
+5. **2-Pass 10-Feature Diagonal Fisher LDA & Joint 2D FDR:** A 2-pass standardized 10-feature Fisher-style discriminant rescores PSMs alongside per-scan randomized decoy $Y$-ion shifting using `v0.1.11` adaptive Jeffreys `(D + 0.5) / (T + 0.5)` for `>= 50` non-CID non-O-only strata and empirical `D / T` for `o_linked`, `cid`, and small `< 50`-target cohorts (`q_value <= 0.01`, `glycan_q_value <= 0.01`), with `fdr_audit` written to `run_metadata.json`. *(Small-n O-linked FDR redesign `T08` is deferred past `v0.1.12`.)*
 6. **Output:** `results/results.sage_glycoproteomics.tsv` (**50 columns**, including `glytoucan_accession`, `definition_level`, `linkage_class`, and `pool_origin`), `glycan_composition_summary.csv`, `run_metadata.json` (with `effective_config`, `preflight_estimate`, `peak_rss_mb`, `forced_overrides`, `output_layers_emitted`, `regime_throughput`, and `fdr_audit`), and—when requested—`results.sage_glycoproteomics.open_pass2.tsv`, `results.sage_glycoproteomics.matched_ions.tsv` (disable with `--no-write-matched-ions`), or `results.sage_glycoproteomics.unassigned_spectra.tsv` + `results.sage_glycoproteomics.unassigned_summary.json` (`EXPERIMENTAL`).
 
 ---
@@ -133,7 +133,10 @@ Add `--unassigned-spectra` (requires `--glycan` or a `glycan` config section) or
 }
 ```
 
-- Outputs scan-sorted `results.sage_glycoproteomics.unassigned_spectra.tsv` (`29` columns, leading with `scan`, `file`, `rt_min`, `precursor_mz`, `charge`, `neutral_mass`, `inverse_k0`, `ccs_angstrom2`, `oxonium_count` to match `results.sage_glycoproteomics.tsv`; empty field = `not_observable`) and per-file/regime `results.sage_glycoproteomics.unassigned_summary.json` balancing `identified + listed + no_evidence + unjudgeable == total_ms2`.
+- Outputs scan-sorted `results.sage_glycoproteomics.unassigned_spectra.tsv` (`29` columns; empty field = `not_observable`) and per-file/regime `results.sage_glycoproteomics.unassigned_summary.json` balancing `identified + listed + no_evidence + unjudgeable == total_ms2`:
+  - **Spectrum, Precursor & Oxonium (9):** `scan`, `file`, `rt_min`, `precursor_mz`, `charge`, `neutral_mass`, `inverse_k0`, `ccs_angstrom2`, `oxonium_count`
+  - **Classification & Evidence Observability (13):** `regime`, `primary_category`, `glycan_tier`, `peptide_tier`, `oxonium_b`, `y0_y1_ladder`, `neutral_losses`, `peptide_by`, `peptide_cz`, `precursor_arithmetic`, `killing_gate`, `cause_code`, `attachment_class`
+  - **Near-Miss & Provenance (7):** `near_miss_peptide`, `near_miss_composition`, `near_miss_score`, `near_miss_delta_da`, `glytoucan_accession`, `definition_level`, `site_claim`
 - `unassigned_min_tier` defaults to `"G1"`; `unassigned_decoy_control` defaults to `true` (adds `+11.0 Da` shifted-oxonium null rate alongside entrapment/decoy reuse; both `true` and `false` produce zero-feedback PSM parity and Jeffreys rates that are never exact `0.0`).
 - **Pass-2 Open-Delta Search:** Writes separately to `results.sage_glycoproteomics.open_pass2.tsv` (preserving true `dissociation_mode` and disambiguating `Pho` vs `Sulf` within `0.0095 Da`).
 - **Pre-Flight Budgeting & Checkpointing:** `preflight.rs` estimates peak RSS before allocation and refuses predicted OOMs (override budget with `SAGE_GLYCO_MEMORY_BUDGET_MB`). Use `--resume` to resume from atomic `glyco_checkpoint.json` across multi-file batches.
