@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 **Sage-Glycoproteomics** is an independent, open-source (MIT-licensed) intact N- and O-glycoproteomics fork of upstream [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`). Releases `v0.1.1`–`v0.1.9` were originally published under the prior working name `sage-glyco`.
 
 ## [v0.1.12] - 2026-12-30
-*(Tracked from Arbor Meta Muse Feedback 07, PI decisions `D1–D8`, `T01–T12`, and `T15–T21`. Version bump in `Cargo.toml` and `CITATION.cff` ready for release tagging upon PI sign-off.)*
+*(Tracked from Arbor Meta Muse Feedback 07, PI decisions `D1–D8`, `T01–T12`, and `T15–T21`.)*
 
 ### Added
 - **Unassigned spectra list (`EXPERIMENTAL`, default off; `T02–T06`, `D1–D2`):**
