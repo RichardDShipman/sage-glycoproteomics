@@ -10,7 +10,6 @@ Please see [sage.lazear.org/docs](sage.lazear.org) for up-to-date documentation!
 **Upstream Base:** [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`, Lazear, *J. Proteome Res.* 2023, DOI `10.1021/acs.jproteome.3c00486`)  
 **License:** MIT (preserves upstream `Copyright (c) 2022 Michael Lazear` alongside `Copyright (c) 2026 Richard David Shipman III`)  
 **Branch Model:** `main` mirrors upstream `lazear/sage` (`4a051b2`); `glycoproteomics` carries all intact glycoproteomics extensions.  
-**Non-Affiliation:** Independent open-source fork; **not** affiliated with, endorsed by, or derived from Chaparral Labs, Nextra, or their commercial SageGlyco product.
 
 > **Upstream Documentation Note:** For standard unmodified proteomics search parameters (`database`, `quant`, `lfq_settings`, `tmt_settings`, cloud URLs `s3://`/`gs://`/`az://`, and baseline scoring), consult [sage.lazear.org/docs](https://sage.lazear.org/docs) linked at the top of this file. Everything below documents the **Sage-Glycoproteomics** architecture, CLI, configuration contract, glycan libraries, dissociation models, error control, unassigned spectra auditing, output schemas, pre-flight memory budgeting, and operational constraints in full technical detail.
 
