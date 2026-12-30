@@ -12,13 +12,13 @@
 
 ## Overview
 
-**Sage-Glycoproteomics** extends the open-source indexed fragment proteomics engine **Sage** to identify intact N- and O-linked glycopeptides across beam-type collisional (`HCD`/`sceHCD`), resonant (`CID`), electron-based (`ETD`/`AI-ETD`/`EThcD`/`ETciD`), and trapped ion mobility (`timsTOF-PASEF`) mass spectrometry platforms. Engineered using **Google Antigravity**, Sage-Glycoproteomics pairs inverted fragment indexing with vectorized precursor mass-offset candidate lookup ($\vec{M}_{\text{target}} = M_{\text{neutral}} - \vec{M}_{\text{glycan}}$), 18-plex oxonium ion triage, GlyTouCan-annotated target/entrapment glycan libraries with substituent support (`Pho`/`Sulf`), optional unassigned spectra auditing (`EXPERIMENTAL`), and dissociation-specific scoring models.
+**Sage-Glycoproteomics** extends the open-source proteomics search engine **Sage** to identify intact N- and O-linked glycopeptides across `HCD`/`sceHCD`, `CID`, `ETD`/`AI-ETD`/`EThcD`/`ETciD`, and `timsTOF-PASEF` data. Written in Rust, it combines inverted fragment indexing with mass-offset glycan lookup ($\vec{M}_{\text{target}} = M_{\text{neutral}} - \vec{M}_{\text{glycan}}$), diagnostic oxonium ion triage, static target/entrapment glycan libraries (with `Pho`/`Sulf` support), dissociation-specific scoring, and an optional unassigned spectra report (`EXPERIMENTAL`).
 
 ---
 
 ## Core Capabilities
 
-- **Static Built-In N+O+M6P Glycan Database & Substituent Registry:** Ships with a versioned static glycan database (`crates/sage/data/default_glycan_database.tsv`: **`647` rows** — `551` targets including `12` M6P `Man3–8 HexNAc2 Pho1/Pho2` compositions + `96` `NeuGc` entrapment decoys) analogous to a proteome FASTA. Supports custom 2-column or 8-column TSV databases via `--glycan-db <PATH>` or `"glycan": { "database": "<PATH>" }`, plus `human_serum` (`344` entries), `plant`, `fungal`, and `viral` presets. Table-driven substituent parsing supports canonical `Pho`/`Sulf` (and approved input alias `Ph` for `Pho`; canonical output always `Pho()`/`Sulf()`), strict unknown-token errors, and `m/z 243.0269` phospho-hexose scoring.
+- **Static Built-In Glycan Database:** Ships with `crates/sage/data/default_glycan_database.tsv` (`647` rows: `551` N-linked, O-linked, and phosphorylated mannose targets + `96` `NeuGc` entrapment decoys), analogous to a proteome FASTA. Supports custom 2-column or 8-column TSV databases via `--glycan-db <PATH>` or `"glycan": { "database": "<PATH>" }`, plus `human_serum` (`344` entries), `plant`, `fungal`, and `viral` presets. Parses `Pho`/`Sulf` substituents (`Ph` alias accepted for `Pho`), rejects unknown tokens, and scores `m/z 243.0269` for phosphorylated hexoses.
 - **18-Plex & Composition-Conditional Oxonium Gating:** Filters MS2 spectra prior to candidate scoring using 18 diagnostic carbohydrate oxonium ions ($m/z$ 127.0500–657.2349), enforces sialic-acid oxonium consistency (`NeuAc` `292.103`/`274.092` vs. `NeuGc` `308.098`/`290.087`), gates `Hex>=3 && HexNAc>=4` N-core bleed out of `o_linked` and the `O` pool in `both`, and reports `entrapment_hits` honestly in `run_metadata.json`.
 - **Multi-Dissociation Fragmentation & Analyzer-Aware Tolerance:**
   - `hcd` / `sce_hcd`: Intact core $Y$-ion ladder ($Y_0, Y_1, Y_{1+\text{Fuc}}, Y_2, Y_3, Y_{\text{core}}, Y_{\text{core+Fuc}}$) with $Y_0+Y_1$ co-occurrence bonus, top-10-per-100-Da windowed peak filtering, complementary $b_i + y_{n-i}$ cleavage-pair scoring, and bounded hyperscore factorial weighting.
@@ -27,8 +27,8 @@
   - `timstof_pasef`: 4D trapped ion mobility ($1/K_0$) precursor de-chimerization, Mason-Schamp $\text{N}_2$ collision cross section ($\Omega_{\text{N2}}$) calculation, and stepped collision energy scoring.
   - `auto`: Per-spectrum modality dispatch from $1/K_0$ metadata, fragment tolerance / low-mass cutoff, and oxonium ion density.
 - **2D Target-Decoy FDR & 2-Pass 10-Feature Diagonal Fisher LDA:** Percolator-style 2-pass standardized 10-feature diagonal Fisher LDA (`score`, `peptide_score`, `glycan_score`, run-calibrated Gaussian `ppm_error`, `delta_score`, `y_vote_count`, `matched_fraction`, `by_matched_fraction`, `cz_matched_fraction`, `ms1_envelope_cosine`), paired with per-scan randomized `+[1, 30) Da` decoy $Y$-ion shifting and joint peptide/glycan 2D FDR gating (`q_value`, `glycan_q_value`). Uses `v0.1.11` adaptive Jeffreys `(D + 0.5) / (T + 0.5)` for `>= 50` non-CID non-O-only strata and empirical `D / T` for `o_linked`, `cid`, and small `< 50`-target cohorts to preserve O-glycan recovery (small-n O-linked FDR redesign deferred beyond `v0.1.12`). Emits `fdr_audit` inside `run_metadata.json`.
-- **Unassigned Spectra List (`EXPERIMENTAL`, Opt-In):** Enabled via `--unassigned-spectra` (or `"unassigned_spectra": true`), emitting scan-sorted `results.sage_glycoproteomics.unassigned_spectra.tsv` (**29 columns**, leading with the same MS scan descriptors as the primary TSV) and per-file/regime `results.sage_glycoproteomics.unassigned_summary.json` with exact denominator balance (`identified + listed + no_evidence + unjudgeable == total_ms2`), `8` mutually exclusive categories (`G0–G3` / `P0–P3`), explicit `not_observable` empty-field encoding, `+11.0 Da` shifted-oxonium null + entrapment/decoy false-evidence control (`unassigned_decoy_control`, default `true`), and verified zero scoring/FDR feedback.
-- **Config Safety, Pre-Flight Memory Budgeting & Batch Checkpointing:** Strict unknown-key rejection (`deny_unknown_fields` across all nesting levels), `preflight_estimate` OOM refusal prior to allocation (`SAGE_GLYCO_MEMORY_BUDGET_MB`), atomic multi-file checkpointing (`glyco_checkpoint.json` + `--resume`), `--include-unoccupied` / `--no-write-matched-ions` CLI flags, empty `results.sage.tsv` suppression, and isolated Pass-2 open-delta output (`results.sage_glycoproteomics.open_pass2.tsv`).
+- **Unassigned Spectra List (`EXPERIMENTAL`, opt-in):** Enabled via `--unassigned-spectra` (or `"unassigned_spectra": true`), emitting scan-sorted `results.sage_glycoproteomics.unassigned_spectra.tsv` (29 columns matching the leading MS scan fields of the primary TSV) and `results.sage_glycoproteomics.unassigned_summary.json` with balanced denominators (`identified + listed + no_evidence + unjudgeable == total_ms2`), 8 mutually exclusive categories, empty-field `not_observable` encoding, `+11.0 Da` shifted-oxonium null control (`unassigned_decoy_control`, default `true`), and no feedback into scoring or FDR.
+- **Config Validation, Pre-Flight Memory Check & Checkpointing:** Rejects unknown config keys, estimates memory usage before allocation (`SAGE_GLYCO_MEMORY_BUDGET_MB`), supports atomic checkpointing (`glyco_checkpoint.json` + `--resume`), adds `--include-unoccupied` / `--no-write-matched-ions` flags, skips empty `results.sage.tsv`, and writes Pass-2 open-delta hits to `results.sage_glycoproteomics.open_pass2.tsv`.
 
 ---
 
@@ -46,7 +46,7 @@ Compiled binaries are generated at `target/release/sage` and `target/release/sag
 ## Command-Line Usage
 
 ```bash
-# Stepped-HCD intact N-glycopeptide search (built-in 647-row N+O+M6P database)
+# Stepped-HCD intact N-glycopeptide search (built-in 647-row glycan database)
 sage-glycoproteomics config.json sample.mzML --glycan --fragmentation sce_hcd -o output_dir/
 
 # Export unassigned spectra list + denominator summary (EXPERIMENTAL, opt-in)
@@ -110,7 +110,7 @@ RAYON_NUM_THREADS=2 sage-glycoproteomics config.json sample.mzML --glycan --batc
 
 Like a proteome FASTA file, **Sage-Glycoproteomics** uses a static, versioned glycan database rather than generating unconstrained combinatorial grids at runtime:
 
-- **Built-In Default (`"library": "default"`):** Embeds `crates/sage/data/default_glycan_database.tsv` (**`647` rows**: `551` targets including `12` M6P `Man3–8 HexNAc2 Pho1/Pho2` compositions + `96` `NeuGc` entrapment decoys).
+- **Built-In Default (`"library": "default"`):** Embeds `crates/sage/data/default_glycan_database.tsv` (`647` rows: `551` N-linked, O-linked, and phosphorylated mannose targets + `96` `NeuGc` entrapment decoys).
 - **Additional Built-In Presets:** `"human_serum"` (`344` entries), `"plant"`, `"fungal"`, and `"viral"`.
 - **Substituent Tokens:** Canonical `Pho()` and `Sulf()` tokens (input alias `Ph` accepted for `Pho`; unknown tokens fail loud).
 - **Custom Static TSV (`--glycan-db <PATH>` or `"database": "<PATH>"`):** Supports both **2-column minimal** (`composition`, optional `role`/`decoy` flag) and **8-column MIRAGE/GlyTouCan provenance** (`composition`, `glytoucan`, `definition_level`, `linkage_class`, `role`, `tier`, `species`, `source`) formats, with optional `sha256` checksum verification.
