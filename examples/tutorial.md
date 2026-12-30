@@ -64,7 +64,7 @@ sage-glycoproteomics config.json sample.mzML --glycan --fragmentation sce_hcd -o
 ## 3. Regime-Specific Configurations
 
 ### Hybrid EThcD (`ethcd`), ETciD (`etcid`) & Pure ETD (`etd`)
-- Set `"fragmentation_mode": "ethcd"`, `"etcid"` (native first-class mode in `v0.1.12-rc`; aliases `et_cid`, `etd_cid`, `et-cid`), or `"etd"` (with `"oxonium_triage": false` when low-$m/z$ cutoff excludes `m/z 204`).
+- Set `"fragmentation_mode": "ethcd"`, `"etcid"` (native first-class mode in `v0.1.12`; aliases `et_cid`, `etd_cid`, `et-cid`), or `"etd"` (with `"oxonium_triage": false` when low-$m/z$ cutoff excludes `m/z 204`).
 - `c`/`z•` ions and glycan-retaining `c/z + glycan` fragments drive both peptide identification and glycosite localization (`localization_prob`, `Level1`–`Level3`). In `etcid`, unobservable `oxonium_b` evidence in the unassigned spectra list is encoded as empty (`not_observable`), never `"0"` (`absent`).
 
 ### Ion-Trap CID (`cid`)
@@ -81,7 +81,7 @@ Reports `inverse_k0` ($1/K_0$) and Mason-Schamp $\text{N}_2$ collision cross sec
 
 ## 4. Static Glycan Database, O-Linked Search & Custom Databases
 
-Set `"mode": "o_linked"` (or `"both"`) to search Ser/Thr-linked mucin-type glycopeptides using the built-in static N+O glycan database (`crates/sage/data/default_glycan_database.tsv`, **`647` entries** in `v0.1.12-rc`: `551` target incl. `12` M6P `Man3–8 HexNAc2 Pho1/Pho2` compositions + `96` `NeuGc` entrapment decoys). `Hex>=3 && HexNAc>=4` compositions are gated out of `o_linked` evaluation and the `O` pool in `both` mode. Substituent tokens use canonical `Pho()`/`Sulf()` (input alias `Ph` accepted for `Pho`; unknown tokens fail loud). This static database behaves analogously to a proteome FASTA file:
+Set `"mode": "o_linked"` (or `"both"`) to search Ser/Thr-linked mucin-type glycopeptides using the built-in static N+O glycan database (`crates/sage/data/default_glycan_database.tsv`, **`647` entries** in `v0.1.12`: `551` target incl. `12` M6P `Man3–8 HexNAc2 Pho1/Pho2` compositions + `96` `NeuGc` entrapment decoys). `Hex>=3 && HexNAc>=4` compositions are gated out of `o_linked` evaluation and the `O` pool in `both` mode. Substituent tokens use canonical `Pho()`/`Sulf()` (input alias `Ph` accepted for `Pho`; unknown tokens fail loud). This static database behaves analogously to a proteome FASTA file:
 
 - **Built-in presets:** `"default"` (`647` N+O+M6P entries, used automatically when `"library"` is omitted), `"human_serum"` (`344` entries), `"plant"`, `"fungal"`, and `"viral"`.
 - **Custom static TSV database:** Pass `--glycan-db /path/to/custom_glycans.tsv` on the command line or set `"database"` in `config.json` (which overrides `"library"`):

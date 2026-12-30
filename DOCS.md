@@ -4,7 +4,7 @@ Please see [sage.lazear.org/docs](sage.lazear.org) for up-to-date documentation!
 
 # Sage-Glycoproteomics — Comprehensive Technical Reference
 
-**Engine:** `sage-glycoproteomics` (release candidate **`v0.1.12-rc`**; `Cargo.toml` / `CITATION.cff` held at `0.1.11` pending final PI approval)  
+**Engine:** `sage-glycoproteomics` (**`v0.1.12`**; `Cargo.toml` / `CITATION.cff` bump pending final release tag)  
 **Author:** Richard David Shipman III ([ORCID: 0000-0003-4731-5563](https://orcid.org/0000-0003-4731-5563), ArborPath Software LLC)  
 **AI-Assisted Engineering:** Google Antigravity (`Gemini 4 Hydrogen (Medium)`, `Gemini Helium (Medium)`), Google Orchestrator (`Gemini Neon High`)  
 **Upstream Base:** [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`, Lazear, *J. Proteome Res.* 2023, DOI `10.1021/acs.jproteome.3c00486`)  
