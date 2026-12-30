@@ -205,26 +205,6 @@ pub fn is_n_core_bleed_for_o_linked(comp: &GlycanComposition) -> bool {
     comp.hex >= 3 && comp.hexnac >= 4
 }
 
-/// If `comp` contains at least one `Fuc` (`dhex`) and one `NeuGc`, return the exact-mass
-/// `Hex + NeuAc` isobar obtained by replacing `Fuc + NeuGc` (`453.14824 Da`) with
-/// `Hex + NeuAc` (`453.14824 Da`).
-pub fn fuc_neugc_to_hex_neuac_isobar(comp: &GlycanComposition) -> Option<GlycanComposition> {
-    if comp.neugc >= 1 && comp.dhex >= 1 {
-        Some(GlycanComposition {
-            hex: comp.hex.saturating_add(1),
-            hexnac: comp.hexnac,
-            dhex: comp.dhex - 1,
-            neuac: comp.neuac.saturating_add(1),
-            neugc: comp.neugc - 1,
-            xyl: comp.xyl,
-            pho: comp.pho,
-            sulf: comp.sulf,
-        })
-    } else {
-        None
-    }
-}
-
 /// Cosine similarity between two 5-rung isotope envelopes in `[0.0, 1.0]`.
 pub fn envelope_cosine_similarity(a: &[f64; 5], b: &[f64; 5]) -> f64 {
     let mut dot = 0.0;
@@ -271,34 +251,5 @@ mod tests {
         assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(1, 1, 0, 2)));
         assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(2, 2, 1, 0)));
         assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(2, 5, 0, 0)));
-    }
-
-    #[test]
-    fn test_fuc_neugc_to_hex_neuac_isobar() {
-        let neugc_fuc = GlycanComposition {
-            hex: 4,
-            hexnac: 4,
-            dhex: 1,
-            neuac: 0,
-            neugc: 1,
-            xyl: 0,
-            pho: 0,
-            sulf: 0,
-        };
-        let isobar = fuc_neugc_to_hex_neuac_isobar(&neugc_fuc).expect("exact isobar");
-        assert_eq!((isobar.hex, isobar.hexnac, isobar.dhex, isobar.neuac, isobar.neugc), (5, 4, 0, 1, 0));
-        assert!((neugc_fuc.monoisotopic_mass() - isobar.monoisotopic_mass()).abs() < 1e-6);
-
-        let no_fuc = GlycanComposition {
-            hex: 4,
-            hexnac: 5,
-            dhex: 0,
-            neuac: 0,
-            neugc: 1,
-            xyl: 0,
-            pho: 0,
-            sulf: 0,
-        };
-        assert!(fuc_neugc_to_hex_neuac_isobar(&no_fuc).is_none());
     }
 }

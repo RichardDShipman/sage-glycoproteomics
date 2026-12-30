@@ -949,7 +949,6 @@ pub struct RustGlycoSearchEngine {
     pub glytoucan_map: std::collections::HashMap<String, String>,
     pub library_report: library::LibraryLoadReport,
     pub multi_pairs: Vec<MultiGlycanPair>,
-    pub glycan_has_neuac_isobar: Vec<bool>,
 }
 
 impl RustGlycoSearchEngine {
@@ -1180,21 +1179,6 @@ impl RustGlycoSearchEngine {
             multi_pairs.sort_by(|a, b| a.total_mass.total_cmp(&b.total_mass));
         }
 
-        let target_comp_set: std::collections::HashSet<(u8, u8, u8, u8, u8, u8, u8, u8)> = glycans
-            .iter()
-            .filter(|(_, _, _, _, role)| *role == GlycanRole::Target)
-            .map(|(g, _, _, _, _)| (g.hex, g.hexnac, g.dhex, g.neuac, g.neugc, g.xyl, g.pho, g.sulf))
-            .collect();
-        let glycan_has_neuac_isobar: Vec<bool> = glycans
-            .iter()
-            .map(|(g, _, _, _, _)| {
-                composition::fuc_neugc_to_hex_neuac_isobar(g).is_some_and(|iso| {
-                    target_comp_set.contains(&(
-                        iso.hex, iso.hexnac, iso.dhex, iso.neuac, iso.neugc, iso.xyl, iso.pho, iso.sulf,
-                    ))
-                })
-            })
-            .collect();
         let y_index = candidates::YComplementaryIndex::build(&glycans);
         Ok(Self {
             params,
@@ -1207,7 +1191,6 @@ impl RustGlycoSearchEngine {
             glytoucan_map,
             library_report,
             multi_pairs,
-            glycan_has_neuac_isobar,
         })
     }
 
@@ -1948,19 +1931,18 @@ impl RustGlycoSearchEngine {
         let mut best_raw_score: f64 = 0.0;
         let mut second_best_score: f64 = 0.0;
 
-        // Deterministic per-scan FNV-1a hash for Zeng et al. (2016) decoy glycan Y-ladder shift +[5.5, 30.0) Da
-        // Clears target M+1..M+5 C13 isotope peaks when deisotope=false while keeping fractional mass defects uniform.
+        // Deterministic per-scan FNV-1a hash for Zeng et al. (2016) decoy glycan Y-ladder shift +[1.0, 30.0) Da
         let mut scan_hash: u64 = 0xcbf29ce484222325;
         for b in spec.id.bytes() {
             scan_hash ^= b as u64;
             scan_hash = scan_hash.wrapping_mul(0x100000001b3);
         }
-        let mut decoy_shift_da = 5.5 + ((scan_hash % 24500) as f64) / 1000.0;
-        // Avoid accidental isobaric overlap (±0.15 Da) with common mod/neutral-loss/adduct deltas
-        const AVOID_DELTAS: [f64; 7] = [14.01565, 15.99491, 17.02655, 18.01056, 21.98194, 27.99491, 28.03130];
+        let mut decoy_shift_da = 1.0 + ((scan_hash % 29000) as f64) / 1000.0;
+        // Avoid accidental isobaric overlap (±0.05 Da) with common C13/mod/adduct deltas
+        const AVOID_DELTAS: [f64; 7] = [1.003355, 14.01565, 15.99491, 17.02655, 18.01056, 21.98194, 27.99491];
         for &d in &AVOID_DELTAS {
-            if (decoy_shift_da - d).abs() < 0.15 {
-                decoy_shift_da += 0.31;
+            if (decoy_shift_da - d).abs() < 0.05 {
+                decoy_shift_da += 0.137;
             }
         }
 
@@ -2257,23 +2239,6 @@ impl RustGlycoSearchEngine {
                                 oxonium_comp_adj -= 20.0 * (glycan.neugc as f64);
                                 if neuac_ox_rel >= 0.01 {
                                     oxonium_comp_adj -= 15.0;
-                                }
-                            } else if neugc_ox_rel < 0.005
-                                && self.glycan_has_neuac_isobar.get(glycan_idx).copied().unwrap_or(false)
-                            {
-                                // Non-oxonium regimes (e.g., ETciD ox=0): require positive NeuGc evidence
-                                // (M - NeuGc neutral loss or Y1+Fuc) to beat an exact-mass Hex+NeuAc isobar.
-                                let nl_neugc_mz = (neutral_mass - NEUGC_MASS
-                                    + (charge as f64) * crate::mass::PROTON as f64)
-                                    / (charge as f64);
-                                let has_neugc_nl = Self::max_intensity_in_frag_tol(
-                                    &peaks,
-                                    nl_neugc_mz,
-                                    frag_ppm,
-                                    frag_tol_da_opt,
-                                ) > 0.0;
-                                if !has_neugc_nl && y1_fuc_int <= 0.0 {
-                                    oxonium_comp_adj -= 15.0 * (glycan.neugc as f64);
                                 }
                             }
                         }
@@ -3467,7 +3432,6 @@ mod tests {
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -3607,7 +3571,6 @@ mod tests {
             glycan_entries: Vec::new(),
             multi_pairs: vec![pair],
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
         };
 
         let psm_opt = engine.search_spectrum(&spec, "multi.mzML").psm;
@@ -3795,7 +3758,6 @@ mod tests {
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -3909,7 +3871,6 @@ mod tests {
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -3990,7 +3951,6 @@ mod tests {
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -4052,7 +4012,6 @@ mod tests {
             glytoucan_map: std::collections::HashMap::new(),
             glycan_entries: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             multi_pairs: Vec::new(),
         };
         let make_spec = |level: u8, n_peaks: usize, prec_mz: f32, inten: f32| ProcessedSpectrum {
@@ -4178,7 +4137,6 @@ mod tests {
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -4265,7 +4223,6 @@ mod tests {
             o_peptides: Default::default(),
             multi_pairs: Vec::new(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             peptides: vec![IndexedGlycoPeptide {
                 mass: pep_mass,
                 sequence: pep_seq.to_string(),
@@ -4378,7 +4335,6 @@ mod tests {
             y_index: Default::default(),
             glytoucan_map: Default::default(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             multi_pairs: Vec::new(),
         };
 
@@ -4469,7 +4425,6 @@ mod tests {
             y_index: Default::default(),
             glytoucan_map: Default::default(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             multi_pairs: Vec::new(),
         };
 
@@ -4555,7 +4510,6 @@ mod tests {
             y_index: Default::default(),
             glytoucan_map: Default::default(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             multi_pairs: Vec::new(),
         };
         let psm_fuc = eng_fuc.search_spectrum(&spec_fuc, "t19.mgf").psm.expect("fuc PSM");
@@ -4628,7 +4582,6 @@ mod tests {
             y_index: Default::default(),
             glytoucan_map: Default::default(),
             library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: Vec::new(),
             multi_pairs: vec![MultiGlycanPair {
                 g1_idx: 0,
                 g2_idx: 0,
@@ -4683,97 +4636,5 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(auto_mode.experimental_features_active(), vec!["fragmentation_mode:auto"]);
-    }
-
-    #[test]
-    fn test_etcid_neugc_hex_neuac_isobar_tie_break() {
-        let seq = "MVSHHNLTTGATLINEQWLLTTAK";
-        let g_neuac = GlycanComposition { hex: 5, hexnac: 4, dhex: 0, neuac: 1, neugc: 0, xyl: 0, pho: 0, sulf: 0 };
-        let g_neugc = GlycanComposition { hex: 4, hexnac: 4, dhex: 1, neuac: 0, neugc: 1, xyl: 0, pho: 0, sulf: 0 };
-        let g_mass = g_neuac.monoisotopic_mass();
-        assert!((g_mass - g_neugc.monoisotopic_mass()).abs() < 1e-6);
-
-        let p_mass = seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
-        let charge = 4u8;
-        let proton = crate::mass::PROTON as f64;
-        let prec_mz = (p_mass + g_mass + (charge as f64) * proton) / (charge as f64);
-        let cz = g_neuac.theoretical_cz_glyco_ions(seq, 5);
-        let mut pairs: Vec<(f32, f32)> = cz
-            .iter()
-            .take(8)
-            .map(|f| ((f.mz - proton) as f32, 1000.0_f32))
-            .collect();
-        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-        let eng = RustGlycoSearchEngine {
-            params: GlycanSearchParameters {
-                mode: GlycanMode::NLinked,
-                fragmentation_mode: DissociationMode::Etcid,
-                allow_neugc: true,
-                oxonium_triage: false,
-                require_core_fragments: false,
-                min_fragment_score: 5.0,
-                min_total_score: 10.0,
-                precursor_tol_ppm: 15.0,
-                fragment_tol_ppm: 25.0,
-                ..Default::default()
-            },
-            glycans: vec![
-                (g_neugc, g_neugc.monoisotopic_mass(), g_neugc.to_verbose_string(), "NeuGc-Sialylated", GlycanRole::Entrapment),
-                (g_neuac, g_neuac.monoisotopic_mass(), g_neuac.to_verbose_string(), "Sialylated", GlycanRole::Target),
-            ],
-            glycan_linkages: vec![library::LinkageClass::N, library::LinkageClass::N],
-            glycan_entries: Vec::new(),
-            peptides: vec![IndexedGlycoPeptide {
-                mass: p_mass,
-                sequence: seq.to_string(),
-                proteins: "sp|P00738|HPT_HUMAN".to_string(),
-                decoy: false,
-                site_index: 5,
-                is_junction_sequon: false,
-            }],
-            o_peptides: Vec::new(),
-            y_index: Default::default(),
-            glytoucan_map: Default::default(),
-            library_report: library::LibraryLoadReport::default(),
-            glycan_has_neuac_isobar: vec![true, false],
-            multi_pairs: Vec::new(),
-        };
-
-        let make_spec = |id: &str, pts: &[(f32, f32)]| crate::spectrum::ProcessedSpectrum {
-            level: 2,
-            id: id.to_string(),
-            file_id: 0,
-            scan_start_time: 10.0,
-            ion_injection_time: 1.0,
-            total_ion_current: pts.iter().map(|p| p.1).sum(),
-            precursors: vec![crate::spectrum::Precursor {
-                mz: prec_mz as f32,
-                charge: Some(charge),
-                intensity: Some(10000.0),
-                ..Default::default()
-            }],
-            masses: pts.iter().map(|p| p.0).collect(),
-            intensities: pts.iter().map(|p| p.1).collect(),
-            charges: vec![1; pts.len()],
-            mobilities: vec![0.0; pts.len()],
-        };
-
-        // Without 308/M-NeuGc/Y1+Fuc: exact-mass Hex+NeuAc target wins cleanly even when listed second
-        let psm_blind = eng
-            .search_spectrum(&make_spec("etcid_blind", &pairs), "test.mgf")
-            .psm
-            .expect("blind ETciD PSM");
-        assert_eq!(psm_blind.glycan_composition, "Hex(5)HexNAc(4)NeuAc(1)");
-
-        // With M - NeuGc neutral loss peak present: NeuGc is preserved (no blind suppression)
-        let nl_neugc_mz = (p_mass + g_mass - NEUGC_MASS + (charge as f64) * proton) / (charge as f64);
-        pairs.push(((nl_neugc_mz - proton) as f32, 1200.0));
-        pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let psm_diag = eng
-            .search_spectrum(&make_spec("etcid_diag", &pairs), "test.mgf")
-            .psm
-            .expect("diag ETciD PSM");
-        assert_eq!(psm_diag.glycan_composition, "Hex(4)HexNAc(4)Fuc(1)NeuGc(1)");
     }
 }
