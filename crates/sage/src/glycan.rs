@@ -1596,6 +1596,91 @@ impl RustGlycoSearchEngine {
             }
         }
 
+        // 4. Radical c / z_dot backbone ions (incl. intact-glycan c+G / z+G) for ETD/EThcD/ETciD/ai-ETD
+        if matches!(
+            psm.dissociation_mode.as_str(),
+            "etd" | "ethcd" | "etcid" | "ai_etd"
+        ) {
+            let nh3_mass = 17.02654910;
+            let z_dot_offset = 1.99184055; // H2O - NH2 radical offset for z_dot
+            let glycan_mass_opt = GlycanComposition::parse_shorthand(&psm.glycan_composition)
+                .map(|g| g.monoisotopic_mass());
+            let site_idx_opt = psm
+                .glycosite_pos
+                .get(1..)
+                .and_then(|s| s.parse::<usize>().ok())
+                .map(|p| p.saturating_sub(1));
+
+            let mut c_prefix = 0.0;
+            for (i, &aa) in bytes[..n.saturating_sub(1)].iter().enumerate() {
+                c_prefix += Self::aa_residue_mass(aa);
+                let has_glycan = site_idx_opt.map_or(false, |si| i >= si);
+                let (c_neutral, suffix_lbl) = if has_glycan {
+                    match glycan_mass_opt {
+                        Some(gm) => (c_prefix + nh3_mass + gm, "+G"),
+                        None => continue,
+                    }
+                } else {
+                    (c_prefix + nh3_mass, "")
+                };
+                let max_z = if has_glycan { psm.charge.min(3) } else { psm.charge.min(2) };
+                for z in 1u8..=max_z {
+                    let c_mz = (c_neutral + (z as f64) * proton) / (z as f64);
+                    if let Some((obs_mz, inten)) = find_best_peak(c_mz) {
+                        rows.push(MatchedIonRow {
+                            file: psm.file.clone(),
+                            scan: psm.scan.clone(),
+                            peptide: psm.peptide.clone(),
+                            glycan_composition: psm.glycan_composition.clone(),
+                            ion_series: "c",
+                            ion_label: format!("c{}{}^{}", i + 1, suffix_lbl, z),
+                            charge: z,
+                            theoretical_mz: c_mz,
+                            observed_mz: obs_mz,
+                            ppm_error: ((obs_mz - c_mz) / c_mz) * 1e6,
+                            intensity: inten,
+                            relative_intensity: inten / base_intensity,
+                        });
+                    }
+                }
+            }
+
+            let mut z_suffix = 0.0;
+            for (rev_i, &aa) in bytes[1..].iter().rev().enumerate() {
+                let orig_idx = n - 1 - rev_i;
+                z_suffix += Self::aa_residue_mass(aa);
+                let has_glycan = site_idx_opt.map_or(false, |si| orig_idx <= si);
+                let (z_neutral, suffix_lbl) = if has_glycan {
+                    match glycan_mass_opt {
+                        Some(gm) => (z_suffix + z_dot_offset + gm, "+G"),
+                        None => continue,
+                    }
+                } else {
+                    (z_suffix + z_dot_offset, "")
+                };
+                let max_z = if has_glycan { psm.charge.min(3) } else { psm.charge.min(2) };
+                for z in 1u8..=max_z {
+                    let z_mz = (z_neutral + (z as f64) * proton) / (z as f64);
+                    if let Some((obs_mz, inten)) = find_best_peak(z_mz) {
+                        rows.push(MatchedIonRow {
+                            file: psm.file.clone(),
+                            scan: psm.scan.clone(),
+                            peptide: psm.peptide.clone(),
+                            glycan_composition: psm.glycan_composition.clone(),
+                            ion_series: "z",
+                            ion_label: format!("z{}{}^{}", rev_i + 1, suffix_lbl, z),
+                            charge: z,
+                            theoretical_mz: z_mz,
+                            observed_mz: obs_mz,
+                            ppm_error: ((obs_mz - z_mz) / z_mz) * 1e6,
+                            intensity: inten,
+                            relative_intensity: inten / base_intensity,
+                        });
+                    }
+                }
+            }
+        }
+
         rows
     }
 }
@@ -4703,5 +4788,75 @@ mod tests {
             outcome.psm.is_none(),
             "oxonium-only spectrum must never produce a PSM without core Y or backbone evidence"
         );
+    }
+
+    #[test]
+    fn test_extract_matched_ions_emits_c_and_z_for_ethcd() {
+        let comp = GlycanComposition::new(1, 1, 0, 0);
+        let pep_seq = "AASATPTK"; // O-site S at index 2 (1-based S3)
+        let proton = crate::mass::PROTON as f64;
+        let nh3 = 17.02654910;
+        let z_dot_offset = 1.99184055;
+        let gm = comp.monoisotopic_mass();
+
+        // Bare c2 (AA + NH3) and glycan-retaining c3+G (AAS + NH3 + G)
+        let c2_mz = RustGlycoSearchEngine::aa_residue_mass(b'A') * 2.0 + nh3 + proton;
+        let c3g_mz = RustGlycoSearchEngine::aa_residue_mass(b'A') * 2.0
+            + RustGlycoSearchEngine::aa_residue_mass(b'S')
+            + nh3
+            + gm
+            + proton;
+        // Bare z2 (TK + z_dot_offset)
+        let z2_mz = RustGlycoSearchEngine::aa_residue_mass(b'T')
+            + RustGlycoSearchEngine::aa_residue_mass(b'K')
+            + z_dot_offset
+            + proton;
+
+        let engine = RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::OLinked,
+                fragmentation_mode: DissociationMode::Ethcd,
+                fragment_tol_ppm: 20.0,
+                ..Default::default()
+            },
+            glycans: Vec::new(),
+            glycan_linkages: Vec::new(),
+            peptides: Vec::new(),
+            o_peptides: Vec::new(),
+            y_index: candidates::YComplementaryIndex::build(&[]),
+            glytoucan_map: std::collections::HashMap::new(),
+            glycan_entries: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
+            multi_pairs: Vec::new(),
+        };
+        let psm = GlycanPSMRecord {
+            file: "ethcd.mzML".to_string(),
+            scan: "100".to_string(),
+            peptide: pep_seq.to_string(),
+            glycan_composition: comp.to_verbose_string(),
+            glycosite_pos: "S3".to_string(),
+            charge: 2,
+            dissociation_mode: "ethcd".to_string(),
+            pep_mass: pep_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684,
+            ..Default::default()
+        };
+        let spec = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "100".into(),
+            file_id: 0,
+            scan_start_time: 1.0,
+            ion_injection_time: 1.0,
+            precursors: Vec::new(),
+            masses: vec![(c2_mz - proton) as f32, (c3g_mz - proton) as f32, (z2_mz - proton) as f32],
+            intensities: vec![500.0, 400.0, 600.0],
+            total_ion_current: 1500.0,
+            charges: vec![1, 1, 1],
+            mobilities: Vec::new(),
+        };
+        let rows = engine.extract_matched_ions_for_psm(&spec, &psm);
+        let labels: Vec<&str> = rows.iter().map(|r| r.ion_label.as_str()).collect();
+        assert!(rows.iter().any(|r| r.ion_series == "c" && r.ion_label == "c2^1"), "missing c2^1 in {labels:?}");
+        assert!(rows.iter().any(|r| r.ion_series == "c" && r.ion_label == "c3+G^1"), "missing c3+G^1 in {labels:?}");
+        assert!(rows.iter().any(|r| r.ion_series == "z" && r.ion_label == "z2^1"), "missing z2^1 in {labels:?}");
     }
 }
