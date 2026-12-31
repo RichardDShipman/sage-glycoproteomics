@@ -320,14 +320,9 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
     }
 
     // Primary Target-Decoy q-value ranked by `discriminant_score`.
-    // CID and standalone O-linked runs produce fewer clean targets before the first decoy;
-    // Jeffreys (+0.5) blocks <50 clean top hits (e.g. 0.5/8.5 = 0.05882 > 0.01), so use plain
-    // empirical D/T for CID and O-linked-only strata.
-    let is_o_only = psms
-        .iter()
-        .all(|p| matches!(p.glycosite_pos.chars().next(), Some('S' | 'T')));
-    let use_jeffreys =
-        n_t >= 50 && !is_o_only && !psms.iter().any(|p| p.dissociation_mode == "cid");
+    // Uses standard empirical D / T (matching upstream lazear/sage, pGlyco3, and MetaMorpheus)
+    // across all strata; `q0_target_fraction` and `entrapment_hits` are reported honestly in audit metadata.
+    let use_jeffreys = false;
     psms.sort_by(|a, b| {
         b.discriminant_score
             .total_cmp(&a.discriminant_score)

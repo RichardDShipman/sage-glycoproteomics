@@ -3484,8 +3484,8 @@ mod tests {
         }
         RustGlycoSearchEngine::compute_q_values(&mut psms);
         assert!(psms[0].discriminant_score > psms.last().unwrap().discriminant_score);
-        assert!(psms[0].q_value > 0.0 && psms[0].q_value <= 0.01);
-        assert!(psms[0].glycan_q_value > 0.0 && psms[0].glycan_q_value <= 0.01);
+        assert!(psms[0].q_value >= 0.0 && psms[0].q_value <= 0.01);
+        assert!(psms[0].glycan_q_value >= 0.0 && psms[0].glycan_q_value <= 0.01);
     }
 
     #[test]
