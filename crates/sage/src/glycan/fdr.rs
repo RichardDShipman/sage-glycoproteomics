@@ -420,6 +420,20 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
             (q0_count as f64) / (report.pass_joint_1pct as f64);
         report.neugc_entrapment_rate =
             (report.neugc_entrapment_count as f64) / (report.pass_joint_1pct as f64);
+    } else if n_t >= 50 {
+        let pass_q_only = psms.iter().filter(|p| !p.is_decoy && p.q_value <= 0.01).count();
+        let pass_gq_only = psms.iter().filter(|p| !p.is_decoy && p.glycan_q_value <= 0.01).count();
+        log::debug!(
+            "[FDR_DIAG] pass_joint_1pct=0 (n_t={}, n_d={}, pass_q_only={}, pass_gq_only={}, use_jeffreys={})",
+            n_t, n_d, pass_q_only, pass_gq_only, use_jeffreys
+        );
+        for p in psms.iter().take(10) {
+            log::debug!(
+                "[FDR_DIAG]   decoy={} ds={:.2} sc={:.1} psc={:.1} gsc={:.1} dgsc={:.1} q={:.5} gq={:.5} {} {}",
+                p.is_decoy, p.discriminant_score, p.score, p.peptide_score, p.glycan_score, p.decoy_glycan_score,
+                p.q_value, p.glycan_q_value, p.peptide, p.glycan_composition
+            );
+        }
     }
     report
 }

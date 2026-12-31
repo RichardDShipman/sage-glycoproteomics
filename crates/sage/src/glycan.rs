@@ -562,10 +562,7 @@ pub fn has_consensus_sequon(seq: &str) -> bool {
 /// Checks whether a peptide sequence contains a forward or reversed consensus N-glycosylation sequon.
 /// In reverse-decoy strategies, a canonical N-[^P]-[S|T|C] sequon becomes [S|T|C]-[^P]-N.
 /// Allowing reversed sequons for decoy peptides preserves target-decoy database symmetry in intact glycopeptide search.
-pub fn has_consensus_or_reversed_sequon(seq: &str) -> bool {
-    if has_consensus_sequon(seq) {
-        return true;
-    }
+pub fn has_reversed_sequon(seq: &str) -> bool {
     let bytes = seq.as_bytes();
     if bytes.len() < 3 {
         return false;
@@ -576,6 +573,10 @@ pub fn has_consensus_or_reversed_sequon(seq: &str) -> bool {
         }
     }
     false
+}
+
+pub fn has_consensus_or_reversed_sequon(seq: &str) -> bool {
+    has_consensus_sequon(seq) || has_reversed_sequon(seq)
 }
 
 /// O-Glycan Core Structural Types (Arbor Finding 48).
@@ -1018,7 +1019,7 @@ impl RustGlycoSearchEngine {
                 && !cterm_nk_nr_sequons.is_empty()
                 && cterm_nk_nr_sequons.contains(&(pep.decoy, pep.sequence.to_vec()));
             let n_valid = if pep.decoy {
-                has_consensus_or_reversed_sequon(&seq) || cterm_n_valid
+                has_reversed_sequon(&seq) || cterm_n_valid
             } else {
                 has_consensus_sequon(&seq) || cterm_n_valid
             };
@@ -1834,6 +1835,7 @@ impl RustGlycoSearchEngine {
             | DissociationMode::Etcid
             | DissociationMode::Cid => true,
             DissociationMode::Ethcd => ox_quiet_count >= 1 || ox_int_frac >= 0.004,
+            DissociationMode::Hcd => ox_count >= 1 || ox_quiet_count >= 2 || ox_int_frac >= 0.005,
             DissociationMode::TimsTofPasef => ox_count >= 1,
             _ => ox_count >= 2,
         };
