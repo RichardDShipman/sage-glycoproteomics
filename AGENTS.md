@@ -1,86 +1,65 @@
----
-title: "Sage-Glycoproteomics — Agent Operational Guide (AGENTS.md)"
-author: "Richard David Shipman III"
-organization: "ArborPath Software LLC"
-target_version: "0.1.13 (in progress)"
-status: "Active"
----
+# Sage-Glycoproteomics — Agent Usage Guide (`AGENTS.md`)
 
-# Sage-Glycoproteomics — Agent Operational Guide (`AGENTS.md`)
-
-> Operational rules and quick-reference contract for AI coding and bioinformatics agents building, running, benchmarking, and modifying **`sage-glycoproteomics`**.
+> Operational rules for AI agents **running and using** `sage-glycoproteomics` for intact N- and O-glycoproteomics searches.
 
 ---
 
-## 1. Safety & Release Rules
+## 1. Execution & Resource Rules
 
-1. **Never bump versions, create git tags, or push to remotes** (`origin` / `forgejo` / `upstream`) unless explicitly directed by the Principal Investigator.
-2. **Verify every code change with BOTH unit tests AND real-data benchmarks.** Synthetic unit tests alone do not catch real-world FDR cliffs, decoy asymmetry, or MS1 offset anomalies.
-3. **One file at a time sequentially:** always pass `--batch-size 1` and run under low priority (`nice -n 19`) when processing mass spectrometry cohorts to keep host memory predictable.
-4. **Never re-enable upstream telemetry:** telemetry (`crates/sage-cli/src/telemetry.rs`) is strictly **disabled by default** in `Sage-Glycoproteomics` so experimental runs never phone home to `telemetry.lazear.org`. `--disable-telemetry-i-dont-want-to-improve-sage` is retained as a no-op for CLI compatibility.
-5. **Do not modify `crates/sage/src/database.rs`** (upstream Sage core indexing) unless specifically tasked; keep glycoproteomics extensions inside `crates/sage/src/glycan*` and `crates/sage-cli/src/*`.
+1. **Process one file at a time sequentially:** always pass `--batch-size 1` and run under low priority (`nice -n 19`) to keep host memory predictable.
+2. **Pre-flight memory budget:** `sage-glycoproteomics` estimates peptide pools and peak RSS before allocation and refuses predicted-OOM runs. Override the budget with `SAGE_GLYCO_MEMORY_BUDGET_MB=<MB>` when needed.
+3. **Telemetry:** disabled by default in `sage-glycoproteomics` (`--disable-telemetry-i-dont-want-to-improve-sage` is accepted as a no-op for CLI compatibility).
+4. **Input formats:** prefer `.mzML` (preserves MS1 spectra for isotope-envelope scoring) over `.mgf` (MS2-only; `ms1_envelope_available=false`). Bruker `.d` directories are also supported.
 
 ---
 
-## 2. Build & Test Commands
+## 2. Standard CLI Commands
 
 ```bash
-# Run full workspace test suite (228 tests)
-cargo test --workspace --offline -j 2
+# Intact glycopeptide search (one file at a time)
+sage-glycoproteomics config.json --batch-size 1 --glycan
 
-# Targeted test examples
-cargo test -p sage-core --lib glycan::library --offline -j 2
-cargo test -p sage-core --lib glycan::composition --offline -j 2
-cargo test -p sage-core --lib glycan::fdr --offline -j 2
+# Override glycan database with a custom TSV file
+sage-glycoproteomics config.json --batch-size 1 --glycan --glycan-db path/to/custom.tsv
 
-# Static analysis
-cargo clippy --workspace --all-targets --offline -j 2
+# Override dissociation mode from the CLI
+sage-glycoproteomics config.json --batch-size 1 --glycan --fragmentation ethcd
 
-# Optimized release build
-cargo build --release --offline -j 2
+# Merge contaminant FASTA prior to decoy generation
+sage-glycoproteomics config.json --batch-size 1 --glycan --contaminant-fasta cRAP.fasta
+
+# Opt-in unassigned spectra audit and unoccupied-peptide site occupancy
+sage-glycoproteomics config.json --batch-size 1 --glycan --unassigned-spectra --include-unoccupied
+
+# Resume a multi-file run from glyco_checkpoint.json
+sage-glycoproteomics config.json --batch-size 1 --glycan --resume
+
+# Emit [FDR_DIAG] debug trace when pass_joint_1pct == 0 && n_t >= 50
+SAGE_LOG=info,sage_core::glycan::fdr=debug sage-glycoproteomics config.json --batch-size 1 --glycan
 ```
-
-Primary binary: `target/release/sage-glycoproteomics` (alias: `target/release/sage`).
 
 ---
 
-## 3. Running Searches (CLI & Config Contract)
+## 3. Configuration Rules (`config.json`)
 
-```bash
-# Standard intact glycoproteomics search (one file at a time)
-target/release/sage-glycoproteomics config.json --batch-size 1 --glycan
+The config parser enforces strict unknown-key rejection (`deny_unknown_fields`):
+- Use `database.decoy_tag` (do **not** use legacy `database.decoy_prefix`).
+- Do **not** include `database.fragment_min_mz` or `database.fragment_max_mz`.
+- Do **not** copy derived keys (`precursor_tol_da`, `precursor_tol_ppm`, `fragment_tol_da`, `fragment_tol_ppm`) from `run_metadata.json` `effective_config` back into `config.json`.
+- For non-canonical/bacterial/archaeal glycomes where oxonium triage or core Y-ions may be absent, explicitly configure `"oxonium_triage": false` and `"require_core_fragments": false`.
+- **Unsupported flags with `--glycan`:** `--parquet`, `--write-pin`, LFQ, and TMT fail loudly and are only supported in base-Sage mode (without `--glycan`).
 
-# Custom static glycan TSV override
-target/release/sage-glycoproteomics config.json --batch-size 1 --glycan --glycan-db path/to/custom.tsv
-
-# With optional unassigned spectra audit and/or unoccupied-peptide macro-occupancy
-target/release/sage-glycoproteomics config.json --batch-size 1 --glycan --unassigned-spectra --include-unoccupied
-
-# Resume multi-file run from glyco_checkpoint.json
-target/release/sage-glycoproteomics config.json --batch-size 1 --glycan --resume
-```
-
-### Strict Config Validation (`#[serde(deny_unknown_fields)]`)
-- Use `database.decoy_tag` (NOT legacy `database.decoy_prefix`).
-- Do NOT include removed upstream keys `database.fragment_min_mz` or `database.fragment_max_mz`.
-- Do NOT pass derived keys (`fragment_tol_da`, `fragment_tol_ppm`, `precursor_tol_da`, `precursor_tol_ppm`) from `run_metadata.json`'s `effective_config` back into `config.json`.
-
-### Flags That Fail Loud in `--glycan` Mode (Unsupported)
-- `--parquet` → only supported in base-Sage mode (without `--glycan`).
-- `--write-pin` / `write_pin` → only supported in base-Sage mode.
-- LFQ and TMT quantification → incompatible with `--glycan`.
-
-### Supported Dissociation Modes (`glycan.fragmentation_mode` / `--fragmentation`)
-- Production: `hcd`, `sce_hcd`, `cid`, `etd`, `ethcd`, `etcid`
+### Dissociation Modes (`glycan.fragmentation_mode` / `--fragmentation`)
+- Standard: `hcd`, `sce_hcd`, `cid`, `etd`, `ethcd`, `etcid`
 - Experimental: `ai_etd`, `timstof_pasef`, `auto`
 
 ---
 
-## 4. Curated Glycan Database Presets (`glycan.library`)
+## 4. Choosing the Right Glycan Database (`glycan.library`)
 
-Always prefer the smallest biologically accurate preset for the sample's clade to reduce search space and decoy collisions (`crates/sage/data/tree_of_life_manifest.json`):
+Always select the smallest biologically appropriate preset for the sample's clade to minimize decoy collisions and runtime:
 
-| Preset (aliases) | Rows | Clade / Notes |
+| Preset (aliases) | Rows | Best For |
 | :--- | ---: | :--- |
 | `default` (`static_default`) | `647` | Broad human N+O + 12 M6P (`Pho`) + 96 NeuGc entrapment |
 | `human_serum` (`human`) | `344` | Compact human serum/plasma + 96 NeuGc entrapment |
@@ -98,25 +77,19 @@ Always prefer the smallest biologically accurate preset for the sample's clade t
 
 ---
 
-## 5. Key `v0.1.13` Statistical & Scoring Invariants
+## 5. Interpreting Outputs & Quality Control
 
-- **Empirical `D / T` 2D FDR (`crates/sage/src/glycan/fdr.rs`):** Uses standard empirical `D / T` (no Jeffreys `+0.5` pseudocount) across all strata, with deterministic tie-breaking (`scan` → `peptide` → `glycan_composition`). Always inspect `q0_target_fraction` and `entrapment_hits` in `run_metadata.json`.
-- **1:1 reversed-sequon decoy symmetry (`crates/sage/src/glycan.rs`):** Decoy peptides use `has_reversed_sequon()` only (never `has_consensus_or_reversed_sequon()`).
-- **`C13`-safe decoy glycan shift:** `decoy_shift_da` samples `[5.5, 30.0)` Da deterministically from FNV-1a `scan_hash` to avoid `1×C13..5×C13` isotope ladder collisions.
-- **MS1 isotope envelope (`crates/sage/src/glycan/composition.rs`):** `isotope_envelope_shifted(iso_rung)` aligns theoretical rungs with precursor-picked `M+k` spectra; missing MS1 cosines are neutrally imputed with the stratum median inside LDA (never `0.0`).
-- **Matched ions (`results.sage_glycoproteomics.matched_ions.tsv`):** Emits `oxonium`, `Y`, `b`, `y`, and (for `etd`, `ethcd`, `etcid`, `ai_etd`) `c`/`c+G` and `z`/`z+G`.
-- **Oxonium gating:** Oxonium ions never enter `frag_score` or `score_backbone_by_ions()`; `require_core_fragments` and `min_fragment_score` run before any additive oxonium bonus.
+Per-run outputs written to `output_directory`:
+- `results.sage_glycoproteomics.tsv` (`50` columns) — accepted intact glycopeptide PSMs at 1% empirical 2D `D/T` FDR (`q_value <= 0.01 && glycan_q_value <= 0.01`).
+- `results.sage_glycoproteomics.matched_ions.tsv` — matched `oxonium`, `Y`, `b`, `y`, plus `c`/`c+G` and `z`/`z+G` for `etd`, `ethcd`, `etcid`, and `ai_etd` (disable with `--no-write-matched-ions`).
+- `glycan_composition_summary.csv` — per-composition identification counts.
+- `run_metadata.json` — provenance, SHA-256 library digest, `effective_config`, `n_targets`/`n_decoys`, `entrapment_hits`, `q0_target_fraction`, `preflight_estimate`, and `peak_rss_mb`.
+- `glyco_checkpoint.json` — progress checkpoint for `--resume`.
+- Optional: `results.sage_glycoproteomics.unassigned_spectra.tsv` + `results.sage_glycoproteomics.unassigned_summary.json` (`--unassigned-spectra`), `results.sage.tsv` + `site_occupancy_summary.csv` (`--include-unoccupied`).
 
----
-
-## 6. Debugging & Diagnostics
-
-```bash
-# Emit [FDR_DIAG] top-10 candidate trace when pass_joint_1pct == 0 && n_t >= 50
-SAGE_LOG=info,sage_core::glycan::fdr=debug \
-  target/release/sage-glycoproteomics config.json --batch-size 1 --glycan
-```
-
-- Override pre-flight RSS budget when needed: `SAGE_GLYCO_MEMORY_BUDGET_MB=8192`.
-- Output files written per run: `results.sage_glycoproteomics.tsv` (50 cols), `results.sage_glycoproteomics.matched_ions.tsv`, `glycan_composition_summary.csv`, `run_metadata.json`, `glyco_checkpoint.json`, plus optional `results.sage_glycoproteomics.unassigned_spectra.tsv` / `unassigned_summary.json` (`--unassigned-spectra`) and `results.sage.tsv` / `site_occupancy_summary.csv` (`--include-unoccupied`).
-- For full architecture and schema reference, see [`DOCS.md`](DOCS.md) and [`CHANGELOG.md`](CHANGELOG.md).
+### Mandatory QC Checks After Every Run
+1. Check `entrapment_hits` and `entrapment_rate_pct` in `run_metadata.json` (target: near `0%`, `<= 1%`).
+2. Check target/decoy balance (`n_decoys / n_targets`) and `q0_target_fraction` in `fdr_audit`.
+3. On `.mzML` runs, inspect `ms1_envelope_available` and offset-stratified `ms1_envelope_cosine` medians (on `.mgf` runs, `ms1_envelope_available=false` is expected and `NA` is not zero).
+4. Never double-count calibrated (`-calib.mzML`) and uncalibrated versions of the same injection.
+5. For full CLI, schema, and parameter documentation, see [`DOCS.md`](DOCS.md) and [`examples/tutorial.md`](examples/tutorial.md).
