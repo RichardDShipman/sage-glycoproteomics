@@ -789,7 +789,7 @@ pub const DEFAULT_GLYCAN_DATABASE_TSV: &str = include_str!("../data/default_glyc
 /// Embedded curated human serum glycan library TSV (344 target+entrapment entries).
 pub const HUMAN_SERUM_TSV: &str = include_str!("../data/human_serum_glycans.tsv");
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct GlycanPSMRecord {
     pub scan: String,
     pub file: String,

@@ -237,7 +237,14 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
             // Pass 2 refinement on preliminary q <= 0.05 targets when sufficient positives exist
             if n_t >= 40 && n_d >= 10 {
                 let mut order: Vec<usize> = (0..psms.len()).collect();
-                order.sort_by(|&a, &b| psms[b].discriminant_score.total_cmp(&psms[a].discriminant_score));
+                order.sort_by(|&a, &b| {
+                    psms[b]
+                        .discriminant_score
+                        .total_cmp(&psms[a].discriminant_score)
+                        .then_with(|| psms[a].scan.cmp(&psms[b].scan))
+                        .then_with(|| psms[a].peptide.cmp(&psms[b].peptide))
+                        .then_with(|| psms[a].glycan_composition.cmp(&psms[b].glycan_composition))
+                });
                 let mut t_cnt = 0usize;
                 let mut d_cnt = 0usize;
                 let mut pass1_q = vec![1.0_f64; psms.len()];
@@ -306,7 +313,13 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
         .all(|p| matches!(p.glycosite_pos.chars().next(), Some('S' | 'T')));
     let use_jeffreys =
         n_t >= 50 && !is_o_only && !psms.iter().any(|p| p.dissociation_mode == "cid");
-    psms.sort_by(|a, b| b.discriminant_score.total_cmp(&a.discriminant_score));
+    psms.sort_by(|a, b| {
+        b.discriminant_score
+            .total_cmp(&a.discriminant_score)
+            .then_with(|| a.scan.cmp(&b.scan))
+            .then_with(|| a.peptide.cmp(&b.peptide))
+            .then_with(|| a.glycan_composition.cmp(&b.glycan_composition))
+    });
     let mut targets = 0usize;
     let mut decoys = 0usize;
     for psm in psms.iter_mut() {
@@ -363,7 +376,14 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
             psm.glycan_q_value = (gfdr * 1e5).round() / 1e5;
         }
         let mut order: Vec<usize> = (0..psms.len()).collect();
-        order.sort_by(|&a, &b| psms[b].glycan_score.total_cmp(&psms[a].glycan_score));
+        order.sort_by(|&a, &b| {
+            psms[b]
+                .glycan_score
+                .total_cmp(&psms[a].glycan_score)
+                .then_with(|| psms[a].scan.cmp(&psms[b].scan))
+                .then_with(|| psms[a].peptide.cmp(&psms[b].peptide))
+                .then_with(|| psms[a].glycan_composition.cmp(&psms[b].glycan_composition))
+        });
         let mut min_gq = 1.0_f64;
         for &idx in order.iter().rev() {
             if psms[idx].glycan_q_value < min_gq {
@@ -402,4 +422,45 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
             (report.neugc_entrapment_count as f64) / (report.pass_joint_1pct as f64);
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_psm(scan: &str, pep: &str, score: f64, gly_score: f64, is_decoy: bool) -> GlycanPSMRecord {
+        GlycanPSMRecord {
+            scan: scan.to_string(),
+            peptide: pep.to_string(),
+            glycan_composition: "Hex(5)HexNAc(2)".to_string(),
+            score,
+            delta_score: 1.0,
+            glycan_score: gly_score,
+            decoy_glycan_score: 1.0,
+            is_decoy,
+            glycosite_pos: "N1".to_string(),
+            dissociation_mode: "hcd".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_fdr_sort_order_invariant_to_input_permutation() {
+        let base = vec![
+            make_psm("scan_2", "PEPB", 50.0, 20.0, false),
+            make_psm("scan_1", "PEPA", 50.0, 20.0, false),
+            make_psm("scan_3", "PEPC", 40.0, 10.0, true),
+            make_psm("scan_4", "PEPD", 50.0, 20.0, true),
+        ];
+        let mut a = base.clone();
+        let mut b = base;
+        b.reverse();
+
+        let _ = compute_q_values_with_audit(&mut a);
+        let _ = compute_q_values_with_audit(&mut b);
+
+        let keys_a: Vec<_> = a.iter().map(|p| (&p.scan, p.q_value.to_bits(), p.glycan_q_value.to_bits())).collect();
+        let keys_b: Vec<_> = b.iter().map(|p| (&p.scan, p.q_value.to_bits(), p.glycan_q_value.to_bits())).collect();
+        assert_eq!(keys_a, keys_b);
+    }
 }
