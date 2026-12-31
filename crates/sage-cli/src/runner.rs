@@ -303,7 +303,7 @@ impl Runner {
             spectra_searched: AtomicUsize::new(0),
             preflight_estimate,
             unsupported_mod_warnings,
-            telemetry_enabled: true,
+            telemetry_enabled: false,
             resume_enabled: false,
         })
     }

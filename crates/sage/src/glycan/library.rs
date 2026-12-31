@@ -12,6 +12,17 @@ use serde::{Deserialize, Serialize};
 use super::{DEFAULT_GLYCAN_DATABASE_TSV, GlycanComposition, GlycanMode, GlycanRole, GlycanSearchParameters, HUMAN_SERUM_TSV};
 
 const PRESET_TIER_GLYTOUCAN_TSV: &str = include_str!("../../data/preset_tier_glytoucan.tsv");
+const MAMMALIAN_NONHUMAN_TSV: &str = include_str!("../../data/mammalian_nonhuman_glycans.tsv");
+const AVIAN_TSV: &str = include_str!("../../data/avian_glycans.tsv");
+const FISH_AMPHIBIAN_TSV: &str = include_str!("../../data/fish_amphibian_glycans.tsv");
+const INSECT_TSV: &str = include_str!("../../data/insect_glycans.tsv");
+const NEMATODE_TSV: &str = include_str!("../../data/nematode_glycans.tsv");
+const PLANT_TSV: &str = include_str!("../../data/plant_glycans.tsv");
+const FUNGAL_TSV: &str = include_str!("../../data/fungal_glycans.tsv");
+const PROTIST_ALGAL_TSV: &str = include_str!("../../data/protist_algal_glycans.tsv");
+const BACTERIAL_TSV: &str = include_str!("../../data/bacterial_glycans.tsv");
+const ARCHAEAL_TSV: &str = include_str!("../../data/archaeal_glycans.tsv");
+const VIRAL_TSV: &str = include_str!("../../data/viral_glycans.tsv");
 
 /// Definition level for a glycan entry (never upgraded silently).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -588,9 +599,43 @@ pub fn resolve_library(
         return Ok((entries, report));
     }
 
-    // 3. Combinatorial / taxonomic presets (legacy grid stamped uncurated)
+    // Curated Tree-of-Life presets (compact static TSVs with GlyTouCan provenance)
+    let tol_tsv: Option<(&str, &str)> = match preset.as_str() {
+        "mammalian_nonhuman" | "mammalian" | "mammalian_standard" | "mouse" | "bovine" | "porcine" | "cho" => {
+            Some(("mammalian_nonhuman", MAMMALIAN_NONHUMAN_TSV))
+        }
+        "avian" | "bird" | "chicken" => Some(("avian", AVIAN_TSV)),
+        "fish_amphibian" | "fish" | "zebrafish" | "amphibian" | "xenopus" => {
+            Some(("fish_amphibian", FISH_AMPHIBIAN_TSV))
+        }
+        "insect" | "invertebrate" | "drosophila" | "sf9" => Some(("insect", INSECT_TSV)),
+        "nematode" | "celegans" => Some(("nematode", NEMATODE_TSV)),
+        "plant" | "viridiplantae" => Some(("plant", PLANT_TSV)),
+        "fungal" | "yeast" | "fungi" | "saccharomyces" | "candida" | "aspergillus" => {
+            Some(("fungal", FUNGAL_TSV))
+        }
+        "protist_algal" | "protist" | "algal" | "algae" | "chlamydomonas" => {
+            Some(("protist_algal", PROTIST_ALGAL_TSV))
+        }
+        "bacterial" | "bacteria" | "prokaryote" => Some(("bacterial", BACTERIAL_TSV)),
+        "archaeal" | "archaea" => Some(("archaeal", ARCHAEAL_TSV)),
+        "viral" | "viral_human" => Some(("viral", VIRAL_TSV)),
+        _ => None,
+    };
+    if let Some((canonical_name, tsv)) = tol_tsv {
+        let (entries, report) = parse_library_tsv_with_report(
+            tsv,
+            canonical_name,
+            params.mode,
+            include_entrapment,
+        )?;
+        verify_sha(canonical_name, &report.sha256, expected_sha)?;
+        return Ok((entries, report));
+    }
+
+    // 3. Programmatic presets (high_mannose or legacy uncurated combinatorial_grid)
     let mut entries = Vec::new();
-    if preset == "high_mannose" || preset == "yeast" || preset == "fungal" {
+    if preset == "high_mannose" {
         for hex in 3..=15 {
             let comp = GlycanComposition::new(hex, 2, 0, 0);
             entries.push(GlycanLibraryEntry {
@@ -608,32 +653,13 @@ pub fn resolve_library(
                 source: format!("preset:{preset}"),
             });
         }
-        if preset == "fungal" && (params.mode == GlycanMode::OLinked || params.mode == GlycanMode::Both) {
-            for hex in 1..=7 {
-                let comp = GlycanComposition::new(hex, 0, 0, 0);
-                entries.push(GlycanLibraryEntry {
-                    entry_id: 0,
-                    composition: comp,
-                    mass: comp.monoisotopic_mass(),
-                    verbose: comp.to_verbose_string(),
-                    glycan_class: comp.classify_class(),
-                    role: GlycanRole::Target,
-                    glytoucan: String::new(),
-                    definition_level: DefinitionLevel::Composition,
-                    linkage_class: LinkageClass::O,
-                    tier: preset.clone(),
-                    species: "Fungi".to_string(),
-                    source: "preset:fungal_o_mannose".to_string(),
-                });
-            }
-        }
-    } else if preset == "combinatorial_grid" || preset == "mammalian_standard" || preset == "mammalian" || preset == "plant" || preset == "viral" {
-        let max_xyl = if preset == "plant" { 1 } else { 0 };
-        let max_hex = if preset == "viral" { 11 } else { 12 };
-        let max_hexnac = if preset == "viral" { 7 } else { 8 };
-        let max_dhex = if preset == "viral" { 3 } else { 4 };
-        let max_neuac = if preset == "viral" { 3 } else { 4 };
-        let max_neugc = if preset == "viral" { 0 } else { 2 };
+    } else if preset == "combinatorial_grid" {
+        let max_xyl = 0;
+        let max_hex = 12;
+        let max_hexnac = 8;
+        let max_dhex = 4;
+        let max_neuac = 4;
+        let max_neugc = 2;
         if params.mode == GlycanMode::NLinked || params.mode == GlycanMode::Both {
             for hex in 3..=max_hex {
                 for hexnac in 2..=max_hexnac {
@@ -1147,5 +1173,65 @@ mod tests {
             resolve_library(&bad),
             Err(GlycanLibraryError::ChecksumMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn test_all_tree_of_life_curated_presets_load_and_enforce_clade_rules() {
+        let nonsialylated = [
+            "insect",
+            "nematode",
+            "plant",
+            "fungal",
+            "protist_algal",
+            "bacterial",
+            "archaeal",
+        ];
+        let sialylated = ["mammalian_nonhuman", "avian", "fish_amphibian", "viral"];
+
+        for preset in nonsialylated {
+            let params = GlycanSearchParameters {
+                mode: GlycanMode::Both,
+                library: preset.to_string(),
+                ..Default::default()
+            };
+            let (entries, report) = resolve_library(&params).expect(preset);
+            assert!(report.curated, "{preset} must be marked curated");
+            assert!(
+                entries
+                    .iter()
+                    .filter(|e| e.role == GlycanRole::Target)
+                    .all(|e| e.composition.neuac == 0 && e.composition.neugc == 0),
+                "{preset} targets must not contain sialic acids"
+            );
+            assert!(
+                entries.len() <= 100,
+                "{preset} should remain compact (got {})",
+                entries.len()
+            );
+        }
+
+        for preset in sialylated {
+            let params = GlycanSearchParameters {
+                mode: GlycanMode::Both,
+                library: preset.to_string(),
+                ..Default::default()
+            };
+            let (entries, report) = resolve_library(&params).expect(preset);
+            assert!(report.curated, "{preset} must be marked curated");
+            assert!(
+                entries.iter().any(|e| e.role == GlycanRole::Target && e.composition.neuac > 0),
+                "{preset} must include NeuAc targets"
+            );
+        }
+
+        // Isobaric/near-isobaric mass sanity (review checklist)
+        let hex_neuac = GlycanComposition::new(1, 0, 0, 1).monoisotopic_mass();
+        let mut fuc_neugc_c = GlycanComposition::new(0, 0, 1, 0);
+        fuc_neugc_c.neugc = 1;
+        let fuc_neugc = fuc_neugc_c.monoisotopic_mass();
+        assert!((hex_neuac - fuc_neugc).abs() < 1e-5, "Hex1NeuAc1 vs Fuc1NeuGc1 isobar");
+        let neuac_only = GlycanComposition::new(0, 0, 0, 1).monoisotopic_mass();
+        let fuc2_only = GlycanComposition::new(0, 0, 2, 0).monoisotopic_mass();
+        assert!(((neuac_only - fuc2_only).abs() - 1.020401).abs() < 1e-4, "NeuAc1 vs Fuc2 near-isobar");
     }
 }

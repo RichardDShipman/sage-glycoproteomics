@@ -1931,15 +1931,16 @@ impl RustGlycoSearchEngine {
         let mut best_raw_score: f64 = 0.0;
         let mut second_best_score: f64 = 0.0;
 
-        // Deterministic per-scan FNV-1a hash for Zeng et al. (2016) decoy glycan Y-ladder shift +[1.0, 30.0) Da
+        // Deterministic per-scan FNV-1a hash for Zeng et al. (2016) decoy glycan Y-ladder shift +[5.5, 30.0) Da
+        // Starts at 5.5 Da to avoid colliding with 1xC13..5xC13 isotope ladders (2xC13 = 2.00671 Da).
         let mut scan_hash: u64 = 0xcbf29ce484222325;
         for b in spec.id.bytes() {
             scan_hash ^= b as u64;
             scan_hash = scan_hash.wrapping_mul(0x100000001b3);
         }
-        let mut decoy_shift_da = 1.0 + ((scan_hash % 29000) as f64) / 1000.0;
-        // Avoid accidental isobaric overlap (±0.05 Da) with common C13/mod/adduct deltas
-        const AVOID_DELTAS: [f64; 7] = [1.003355, 14.01565, 15.99491, 17.02655, 18.01056, 21.98194, 27.99491];
+        let mut decoy_shift_da = 5.5 + ((scan_hash % 24500) as f64) / 1000.0;
+        // Avoid accidental isobaric overlap (±0.05 Da) with common mod/adduct deltas
+        const AVOID_DELTAS: [f64; 6] = [14.01565, 15.99491, 17.02655, 18.01056, 21.98194, 27.99491];
         for &d in &AVOID_DELTAS {
             if (decoy_shift_da - d).abs() < 0.05 {
                 decoy_shift_da += 0.137;

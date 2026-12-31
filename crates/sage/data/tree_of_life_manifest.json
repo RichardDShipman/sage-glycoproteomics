@@ -1,0 +1,112 @@
+[
+  {
+    "file": "mammalian_nonhuman_glycans.tsv",
+    "total": 501,
+    "target": 501,
+    "entrapment": 0,
+    "N": 481,
+    "O": 20,
+    "glytoucan_stamped": 361,
+    "sha256": "96cf69cbbba338d8c0c178bab106f92f1f0a59c85b22e4b6aa1d119f64c56efa"
+  },
+  {
+    "file": "avian_glycans.tsv",
+    "total": 172,
+    "target": 167,
+    "entrapment": 5,
+    "N": 162,
+    "O": 10,
+    "glytoucan_stamped": 165,
+    "sha256": "6c100ac30aa7228f676b383f5f5435bba93599942e89dded1ad6bae1be69fb75"
+  },
+  {
+    "file": "fish_amphibian_glycans.tsv",
+    "total": 175,
+    "target": 175,
+    "entrapment": 0,
+    "N": 163,
+    "O": 12,
+    "glytoucan_stamped": 163,
+    "sha256": "c43d2491e17413fd2da4bdfeffed124a5533f4123c6a6d90435e8f9cdb6f565d"
+  },
+  {
+    "file": "insect_glycans.tsv",
+    "total": 60,
+    "target": 55,
+    "entrapment": 5,
+    "N": 52,
+    "O": 8,
+    "glytoucan_stamped": 60,
+    "sha256": "1e5ad7c806500513e8c418fab59207e1b97c4e3473e4dda44bf544ce88a24317"
+  },
+  {
+    "file": "nematode_glycans.tsv",
+    "total": 53,
+    "target": 50,
+    "entrapment": 3,
+    "N": 48,
+    "O": 5,
+    "glytoucan_stamped": 53,
+    "sha256": "917a3b77d32a1fbb9b28c6ac1b7f7acfec8d72dfde114676d7c5aeaaf23737d8"
+  },
+  {
+    "file": "plant_glycans.tsv",
+    "total": 78,
+    "target": 73,
+    "entrapment": 5,
+    "N": 73,
+    "O": 5,
+    "glytoucan_stamped": 74,
+    "sha256": "af36cd11972942cbdbed75b2831ac538f3e269108d8de6aec5c243d217e20cae"
+  },
+  {
+    "file": "fungal_glycans.tsv",
+    "total": 31,
+    "target": 26,
+    "entrapment": 5,
+    "N": 23,
+    "O": 8,
+    "glytoucan_stamped": 26,
+    "sha256": "7d86e118fde580763e00388524ad5646792cba4d3858f73119935d751f74a448"
+  },
+  {
+    "file": "protist_algal_glycans.tsv",
+    "total": 49,
+    "target": 49,
+    "entrapment": 0,
+    "N": 43,
+    "O": 6,
+    "glytoucan_stamped": 43,
+    "sha256": "ab5cefa128fc61fd5d0ddb4a8b1cfbc8c65b8dc3ede6220f09924263cbb9dc99"
+  },
+  {
+    "file": "bacterial_glycans.tsv",
+    "total": 52,
+    "target": 52,
+    "entrapment": 0,
+    "N": 46,
+    "O": 6,
+    "glytoucan_stamped": 52,
+    "sha256": "f7f961299166ea089590fb646a39faea8adadfee96230b32e17b933bb3bc46e2"
+  },
+  {
+    "file": "archaeal_glycans.tsv",
+    "total": 62,
+    "target": 62,
+    "entrapment": 0,
+    "N": 58,
+    "O": 4,
+    "glytoucan_stamped": 49,
+    "sha256": "6e3e43d87e3e562a04fd02662ace08b5d91e95aaeb991cbedd29e57a49c7db47"
+  },
+  {
+    "file": "viral_glycans.tsv",
+    "total": 130,
+    "target": 126,
+    "entrapment": 4,
+    "N": 121,
+    "O": 9,
+    "glytoucan_stamped": 125,
+    "sha256": "4d03d807943e86237ec70f93106a677c40a962b7f092787bad4d8b4c1dc1cfa6"
+  }
+]

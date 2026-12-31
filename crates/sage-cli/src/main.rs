@@ -173,7 +173,7 @@ fn main() -> anyhow::Result<()> {
             Arg::new("disable-telemetry")
                 .long("disable-telemetry-i-dont-want-to-improve-sage")
                 .action(clap::ArgAction::SetFalse)
-                .help("Disable anonymous run telemetry (enabled by default; sends version, counts, runtime, OS, RAM, CPU count to telemetry.lazear.org)"),
+                .help("No-op retained for CLI compatibility (telemetry is disabled by default in Sage-Glycoproteomics)"),
         )
         .arg(
             Arg::new("stack-size")
@@ -207,10 +207,9 @@ fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|| num_cpus::get() as u16 / 2) as usize;
 
     let parquet = matches.get_one::<bool>("parquet").copied().unwrap_or(false);
-    let send_telemetry = matches
-        .get_one::<bool>("disable-telemetry")
-        .copied()
-        .unwrap_or(true);
+    // Telemetry is strictly disabled by default in the Sage-Glycoproteomics fork
+    // so experimental runs never phone home to upstream telemetry.lazear.org.
+    let send_telemetry = false;
     let resume = matches.get_one::<bool>("resume").copied().unwrap_or(false);
 
     let input = Input::from_arguments(matches)?;
@@ -220,13 +219,7 @@ fn main() -> anyhow::Result<()> {
         .and_then(|parameters| Runner::new(parameters, parallel))?;
     runner.set_telemetry_enabled(send_telemetry);
     runner.set_resume_enabled(resume);
-    if send_telemetry {
-        log::info!(
-            "Telemetry: enabled (pass --disable-telemetry-i-dont-want-to-improve-sage to opt out)"
-        );
-    } else {
-        log::info!("Telemetry: disabled");
-    }
+    log::info!("Telemetry: disabled (default in Sage-Glycoproteomics)");
 
     let tel = runner.run(parallel, parquet)?;
 

@@ -1,0 +1,63 @@
+composition	glytoucan	definition_level	linkage_class	role	tier	species	source
+Hex(1)	G81399MY	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)Fuc(1)	G08453HV	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(1)	G43417UB	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(1)Fuc(1)	G34611YE	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(1)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(2)	G58001LT	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(2)Fuc(1)	G16136AD	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(2)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(3)	G88713AC	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(3)Fuc(1)	G09321GU	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)	G90627TW	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)Fuc(1)	G42530VR	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(1)	G05394UY	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(1)Fuc(1)	G11235SR	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(1)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(2)	G53434XO	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(2)Fuc(1)	G71784JC	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(2)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(3)	G73004SD	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)HexNAc(3)Fuc(1)	G02809YH	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)	G39365VM	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)Fuc(1)	G48927BJ	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(1)	G08590QR	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(1)Fuc(1)	G14307WQ	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(1)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(2)	G28681TP	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(2)Fuc(1)	G20956ZV	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(2)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(3)	G57317CE	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)HexNAc(3)Fuc(1)	G36379GD	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(3)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)	G90306QO	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)Fuc(1)	G19865KY	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(1)	G15666IG	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(1)Fuc(1)	G18632GW	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(1)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(2)	G92050GC	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(2)Fuc(1)	G82364UA	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(2)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(3)	G57776ZU	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)HexNAc(3)Fuc(1)	G10339FR	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(4)Sulf(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)	G84322TE	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)Fuc(1)	G64417TT	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)HexNAc(1)	G53969DE	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)HexNAc(1)Fuc(1)	G07888AF	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)HexNAc(2)	G02815KT	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)HexNAc(2)Fuc(1)	G16407EV	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)HexNAc(3)	G39446WN	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(5)HexNAc(3)Fuc(1)	G15486FH	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(6)	G32030CB	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(6)Fuc(1)	G00008BG	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(6)HexNAc(1)	G05645NK	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(6)HexNAc(1)Fuc(1)		composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(6)HexNAc(2)	G41247ZX	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(6)HexNAc(2)Fuc(1)	G02860WV	composition	N	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)	G81399MY	composition	O	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(1)HexNAc(1)	G43417UB	composition	O	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+Hex(2)	G90627TW	composition	O	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea
+HexNAc(1)	G29068FM	composition	O	target	archaeal	Archaea (S-layer)	Arbor_ToL_v0.1.13_Archaea

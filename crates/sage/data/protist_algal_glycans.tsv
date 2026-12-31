@@ -1,0 +1,50 @@
+composition	glytoucan	definition_level	linkage_class	role	tier	species	source
+Hex(10)HexNAc(2)	G83460ZZ	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(10)HexNAc(2)Fuc(1)	G37995HC	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)HexNAc(2)	G53434XO	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)HexNAc(2)Fuc(1)	G71784JC	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)HexNAc(2)Fuc(1)Xyl(1)	G95440AJ	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)HexNAc(2)Fuc(1)Xyl(2)		composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)HexNAc(2)Fuc(2)	G26105XA	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)HexNAc(2)Xyl(1)	G18999EB	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)HexNAc(2)Xyl(2)		composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(2)	G28681TP	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(2)Fuc(1)	G20956ZV	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(2)Fuc(1)Xyl(1)	G42032FN	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(2)Fuc(1)Xyl(2)		composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(2)Fuc(2)	G21726WW	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(2)Xyl(1)	G72731KV	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(2)Xyl(2)		composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(3)	G57317CE	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)HexNAc(4)	G35029YA	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(2)	G92050GC	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(2)Fuc(1)	G82364UA	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(2)Fuc(1)Xyl(1)	G92195PP	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(2)Fuc(1)Xyl(2)		composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(2)Fuc(2)	G01194JA	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(2)Xyl(1)	G85335EW	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(2)Xyl(2)		composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(3)	G57776ZU	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(4)HexNAc(4)	G72787SB	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(5)HexNAc(2)	G02815KT	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(5)HexNAc(2)Fuc(1)	G16407EV	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(5)HexNAc(2)Fuc(1)Xyl(1)	G69775PE	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(5)HexNAc(2)Fuc(2)	G20579QQ	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(5)HexNAc(2)Xyl(1)	G99951TX	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(5)HexNAc(3)	G39446WN	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(5)HexNAc(4)	G10486CT	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(6)HexNAc(2)	G41247ZX	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(6)HexNAc(2)Fuc(1)	G02860WV	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(6)HexNAc(2)Fuc(2)	G87054BP	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(7)HexNAc(2)	G31852PQ	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(7)HexNAc(2)Fuc(1)	G14191MJ	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(8)HexNAc(2)	G62765YT	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(8)HexNAc(2)Fuc(1)	G69031IF	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(9)HexNAc(2)	G80920RR	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(9)HexNAc(2)Fuc(1)	G69579SR	composition	N	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(1)	G81399MY	composition	O	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(1)Fuc(1)	G08453HV	composition	O	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(1)Xyl(1)	G25325JY	composition	O	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(2)	G90627TW	composition	O	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+Hex(3)	G39365VM	composition	O	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
+HexNAc(1)	G29068FM	composition	O	target	protist_algal	Protista / Viridiplantae (algae)	Arbor_ToL_v0.1.13_ProtistAlgal
