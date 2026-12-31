@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Sage-Glycoproteomics** is an independent, open-source (MIT-licensed) intact N- and O-glycoproteomics fork of upstream [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`). Releases `v0.1.1`–`v0.1.9` were originally published under the prior working name `sage-glyco`.
 
-## [v0.1.13] - Unreleased
+## [v0.1.13] - 2026-12-31
 
 ### Added
 - **11 curated Tree-of-Life static glycan databases:** Replaced oversized combinatorial taxonomic grids with compact, biologically curated, GlyTouCan-stamped TSVs embedded via `include_str!` (`crates/sage/data/tree_of_life_manifest.json`): `mammalian_nonhuman` (`501`), `fish_amphibian` (`175`), `avian` (`172`, `5` NeuGc entrapment), `viral` (`130`, `4` NeuGc entrapment), `plant` (`78`, `5` sialic entrapment, zero mammalian sialyl-mucin O-glycans), `bacterial` (`76`, `76/76` GlyTouCan, `30` O-linked cores), `archaeal` (`62`), `insect` (`60`, `5` sialic entrapment), `nematode` (`53`, `3` sialic entrapment), `protist_algal` (`49`), and `fungal` (`31`, `5` sialic/fucose entrapment). `default` (`647`) and `human_serum` (`344`) remain unchanged for backward compatibility.

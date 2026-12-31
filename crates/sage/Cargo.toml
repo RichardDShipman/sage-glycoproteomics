@@ -1,6 +1,6 @@
 [package]
 name = "sage-core"
-version = "0.1.12"
+version = "0.1.13"
 authors = [
     "Richard David Shipman III",
     "Michael Lazear <michaellazear92@gmail.com>"

@@ -4,7 +4,7 @@ Please see [sage.lazear.org/docs](sage.lazear.org) for up-to-date documentation!
 
 # Sage-Glycoproteomics — Comprehensive Technical Reference
 
-**Engine:** `sage-glycoproteomics` (**`v0.1.13` in progress**, Cargo version still `0.1.12` until release)  
+**Engine:** `sage-glycoproteomics` (**`v0.1.13`**)  
 **Author:** Richard David Shipman III ([ORCID: 0000-0003-4731-5563](https://orcid.org/0000-0003-4731-5563), ArborPath Software LLC)  
 **AI-Assisted Engineering:** Google Antigravity (`Gemini 4 Hydrogen (Medium)`, `Gemini Helium (Medium)`), Google Orchestrator (`Gemini Neon High`)  
 **Upstream Base:** [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`, Lazear, *J. Proteome Res.* 2023, DOI `10.1021/acs.jproteome.3c00486`)  
@@ -515,7 +515,7 @@ Every `[EXPERIMENTAL]` feature defaults to **off** and emits warnings in logs an
 
 ### 12.1 Known Limitations
 
-- **Small-n O-Linked FDR (`v0.1.11` revert):** During `v0.1.12-rc` development, unconditional Jeffreys continuity correction (`rc1`) collapsed small-n O-linked recovery to `0`, a Gumbel-tail experiment (`rc2`) reduced `timsTOF_1691_both` (`78 → 31`), and a sparse-O discriminant + shifted decoy window (`rc3`) regressed `HGI_A_hcd_n_linked` (`224 → 198`) and `HGI_B_hcd_both` (`256 → 236`). `crates/sage/src/glycan/fdr.rs` was reverted cleanly to `v0.1.11` (`ffbb063`) in commit `d4403a4` to preserve O-linked recovery; a non-regressing small-n O-linked FDR redesign is deferred past `v0.1.12`. Note that empirical `D / T` can emit `q = 0` on small strata before the first decoy.
+- **Empirical `D / T` 2D FDR (`v0.1.13`):** Uses standard empirical `D / T` across all strata (matching upstream `lazear/sage`, `pGlyco3`, and `MetaMorpheus`) with 1:1 reversed-sequon decoy symmetry, deterministic tie-breaking, and `C13`-safe `+[5.5, 30.0) Da` decoy `Y`-ion shifting. Note that empirical `D / T` can emit `q = 0` before the first decoy; `q0_target_fraction` and `entrapment_hits` are reported honestly in `run_metadata.json`.
 - **`decoy_shift_da` `2×C13` Proximity:** In `v0.1.11` decoy `Y`-ion shifting (`+[1, 30) Da`), shifts near `2.0067 Da` (`2×C13`) can occasionally collide with isotopic peaks of real target ions on dense spectra.
 - **ETciD `ox = 0` Isobar Handling:** Purely electron-based or low-mass-cutoff ETciD spectra lack oxonium ions to separate certain isobaric compositions; verify `oxonium_b` observability (`""` = `not_observable`) when interpreting unassigned lists.
 - **Pure ETD & Ion-Trap CID:** Pure ETD requires `"oxonium_triage": false`; low-resolution ion-trap CID requires `"fragment_tol": {"da": [-0.5, 0.5]}` (and `"oxonium_triage": false` if low-`m/z` cutoff removes `m/z 204`).
