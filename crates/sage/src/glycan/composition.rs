@@ -103,97 +103,106 @@ impl ElementalFormula {
 
     /// Compute normalized `M..=M+4` isotope envelope (base peak = 100.0) via binomial/polynomial convolution.
     pub fn isotope_envelope(&self) -> [f64; 5] {
-        let mut dist = [1.0_f64, 0.0, 0.0, 0.0, 0.0];
-        // Natural abundances (IUPAC 2021): 13C=0.0107, 2H=0.000115, 15N=0.00368, 17O=0.00038, 18O=0.00205, 33S=0.0075, 34S=0.0425
-        dist = convolve_binary(dist, self.c, 0.0107);
-        dist = convolve_binary(dist, self.h, 0.000115);
-        dist = convolve_binary(dist, self.n, 0.00368);
-        dist = convolve_oxygen(dist, self.o);
-        dist = convolve_sulfur(dist, self.s);
+        self.isotope_envelope_shifted(0)
+    }
 
-        let max_p = dist.iter().copied().fold(0.0_f64, f64::max).max(1e-12);
-        for v in &mut dist {
+    /// Compute normalized 5-rung isotope envelope anchored at `M + offset` (`offset` in `0..=3`)
+    /// so precursor-picked `M+k` observed envelopes align directly with theoretical rungs.
+    pub fn isotope_envelope_shifted(&self, offset: i32) -> [f64; 5] {
+        let mut dist = [1.0_f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        // Natural abundances (IUPAC 2021): 13C=0.0107, 2H=0.000115, 15N=0.00368, 17O=0.00038, 18O=0.00205, 33S=0.0075, 34S=0.0425
+        dist = convolve_binary8(dist, self.c, 0.0107);
+        dist = convolve_binary8(dist, self.h, 0.000115);
+        dist = convolve_binary8(dist, self.n, 0.00368);
+        dist = convolve_oxygen8(dist, self.o);
+        dist = convolve_sulfur8(dist, self.s);
+
+        let shift = offset.clamp(0, 3) as usize;
+        let mut out = [0.0_f64; 5];
+        for i in 0..5 {
+            out[i] = dist[shift + i];
+        }
+        let max_p = out.iter().copied().fold(0.0_f64, f64::max).max(1e-12);
+        for v in &mut out {
             *v = (*v / max_p) * 100.0;
         }
-        dist
+        out
     }
 }
 
-fn convolve_binary(mut dist: [f64; 5], count: u16, p1: f64) -> [f64; 5] {
+#[inline]
+fn poly_mul8(a: [f64; 8], b: [f64; 8]) -> [f64; 8] {
+    let mut out = [0.0_f64; 8];
+    for i in 0..8 {
+        for j in 0..(8 - i) {
+            out[i + j] += a[i] * b[j];
+        }
+    }
+    out
+}
+
+fn convolve_binary8(dist: [f64; 8], count: u16, p1: f64) -> [f64; 8] {
     if count == 0 {
         return dist;
     }
     let p0 = 1.0 - p1;
-    // Fast exponentiation-by-squaring for a 5-rung polynomial
-    let mut base = [p0, p1, 0.0, 0.0, 0.0];
-    let mut acc = [1.0, 0.0, 0.0, 0.0, 0.0];
+    let mut base = [p0, p1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let mut acc = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let mut n = count;
     while n > 0 {
         if (n & 1) == 1 {
-            acc = poly_mul5(acc, base);
+            acc = poly_mul8(acc, base);
         }
         n >>= 1;
         if n > 0 {
-            base = poly_mul5(base, base);
+            base = poly_mul8(base, base);
         }
     }
-    dist = poly_mul5(dist, acc);
-    dist
+    poly_mul8(dist, acc)
 }
 
-fn convolve_oxygen(dist: [f64; 5], count: u16) -> [f64; 5] {
+fn convolve_oxygen8(dist: [f64; 8], count: u16) -> [f64; 8] {
     if count == 0 {
         return dist;
     }
     let p1 = 0.00038;
     let p2 = 0.00205;
     let p0 = 1.0 - p1 - p2;
-    let mut base = [p0, p1, p2, 0.0, 0.0];
-    let mut acc = [1.0, 0.0, 0.0, 0.0, 0.0];
+    let mut base = [p0, p1, p2, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let mut acc = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let mut n = count;
     while n > 0 {
         if (n & 1) == 1 {
-            acc = poly_mul5(acc, base);
+            acc = poly_mul8(acc, base);
         }
         n >>= 1;
         if n > 0 {
-            base = poly_mul5(base, base);
+            base = poly_mul8(base, base);
         }
     }
-    poly_mul5(dist, acc)
+    poly_mul8(dist, acc)
 }
 
-fn convolve_sulfur(dist: [f64; 5], count: u16) -> [f64; 5] {
+fn convolve_sulfur8(dist: [f64; 8], count: u16) -> [f64; 8] {
     if count == 0 {
         return dist;
     }
     let p1 = 0.0075;
     let p2 = 0.0425;
     let p0 = 1.0 - p1 - p2;
-    let mut base = [p0, p1, p2, 0.0, 0.0];
-    let mut acc = [1.0, 0.0, 0.0, 0.0, 0.0];
+    let mut base = [p0, p1, p2, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let mut acc = [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let mut n = count;
     while n > 0 {
         if (n & 1) == 1 {
-            acc = poly_mul5(acc, base);
+            acc = poly_mul8(acc, base);
         }
         n >>= 1;
         if n > 0 {
-            base = poly_mul5(base, base);
+            base = poly_mul8(base, base);
         }
     }
-    poly_mul5(dist, acc)
-}
-
-#[inline]
-fn poly_mul5(a: [f64; 5], b: [f64; 5]) -> [f64; 5] {
-    let mut out = [0.0_f64; 5];
-    for i in 0..5 {
-        for j in 0..(5 - i) {
-            out[i + j] += a[i] * b[j];
-        }
-    }
-    out
+    poly_mul8(dist, acc)
 }
 
 /// Return `true` when a composition matches the agalacto/extended N-glycan core shape
@@ -251,5 +260,22 @@ mod tests {
         assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(1, 1, 0, 2)));
         assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(2, 2, 1, 0)));
         assert!(!is_n_core_bleed_for_o_linked(&GlycanComposition::new(2, 5, 0, 0)));
+    }
+
+    #[test]
+    fn test_isotope_envelope_shifted_recovers_unit_cosine() {
+        let mut f = ElementalFormula::from_peptide("EEQYNSTYR");
+        f.add(&ElementalFormula::from_glycan(&GlycanComposition::new(4, 4, 1, 0)));
+        let m0 = f.isotope_envelope();
+        let m1 = f.isotope_envelope_shifted(1);
+        let m2 = f.isotope_envelope_shifted(2);
+        // Unshifted comparison drops sharply (the anchoring bug); shifted recovers exact 1.0
+        let c01 = envelope_cosine_similarity(&m1, &m0);
+        let c02 = envelope_cosine_similarity(&m2, &m0);
+        assert!(c01 < 0.98, "unshifted M+1 should degrade cosine, got {c01}");
+        assert!(c02 < c01, "unshifted M+2 ({c02}) should degrade more than M+1 ({c01})");
+        assert!((envelope_cosine_similarity(&m1, &m1) - 1.0).abs() < 1e-12);
+        assert!((envelope_cosine_similarity(&m2, &m2) - 1.0).abs() < 1e-12);
+        assert!((f.isotope_envelope_shifted(0)[0] - m0[0]).abs() < 1e-12);
     }
 }

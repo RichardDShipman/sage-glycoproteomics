@@ -90,6 +90,21 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
             let sigma = (devs[devs.len() / 2] * 1.4826).clamp(2.5, 6.0);
             (ppm_offset, sigma)
         };
+        // Neutral imputation for missing MS1 envelopes: median of available cosines in the stratum
+        // (0.0 only when NO PSMs carry MS1, keeping MGF runs inert at zero variance).
+        let env_cos_impute = {
+            let mut avail: Vec<f64> = psms
+                .iter()
+                .filter(|p| p.ms1_envelope_available)
+                .map(|p| p.ms1_envelope_cosine)
+                .collect();
+            if avail.is_empty() {
+                0.0
+            } else {
+                avail.sort_by(|a, b| a.total_cmp(b));
+                avail[avail.len() / 2]
+            }
+        };
         let raw_feat = |p: &GlycanPSMRecord| -> [f64; 10] {
             [
                 p.score,
@@ -101,7 +116,7 @@ pub fn compute_q_values_with_audit(psms: &mut [GlycanPSMRecord]) -> FdrAuditRepo
                 p.matched_fraction,
                 p.by_matched_fraction,
                 p.cz_matched_fraction,
-                if p.ms1_envelope_available { p.ms1_envelope_cosine } else { 0.0 },
+                if p.ms1_envelope_available { p.ms1_envelope_cosine } else { env_cos_impute },
             ]
         };
         let n_all = psms.len() as f64;

@@ -2594,7 +2594,7 @@ impl RustGlycoSearchEngine {
                         let (env_avail, env_cos, env_bonus) = if let Some(obs_env) = ms1_env_opt {
                             let mut formula = composition::ElementalFormula::from_peptide(&pep.sequence);
                             formula.add(&composition::ElementalFormula::from_glycan(glycan));
-                            let theo_env = formula.isotope_envelope();
+                            let theo_env = formula.isotope_envelope_shifted(iso_rung as i32);
                             let c = composition::envelope_cosine_similarity(&obs_env, &theo_env);
                             (true, c, 15.0 * (c - 0.85).max(0.0))
                         } else {
