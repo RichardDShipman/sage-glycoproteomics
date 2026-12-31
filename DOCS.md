@@ -4,7 +4,7 @@ Please see [sage.lazear.org/docs](sage.lazear.org) for up-to-date documentation!
 
 # Sage-Glycoproteomics — Comprehensive Technical Reference
 
-**Engine:** `sage-glycoproteomics` (**`v0.1.12`**)  
+**Engine:** `sage-glycoproteomics` (**`v0.1.13` in progress**, Cargo version still `0.1.12` until release)  
 **Author:** Richard David Shipman III ([ORCID: 0000-0003-4731-5563](https://orcid.org/0000-0003-4731-5563), ArborPath Software LLC)  
 **AI-Assisted Engineering:** Google Antigravity (`Gemini 4 Hydrogen (Medium)`, `Gemini Helium (Medium)`), Google Orchestrator (`Gemini Neon High`)  
 **Upstream Base:** [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`, Lazear, *J. Proteome Res.* 2023, DOI `10.1021/acs.jproteome.3c00486`)  
@@ -60,8 +60,8 @@ mzML / MGF / Bruker .d
   [Scoring & Localiz.] ──► Backbone b/y and/or c/z• + Y-ion ladder + neutral losses + MS1 envelope
         │                  + oxonium isomer ratios (138/144) + site localization (Level1-Level3)
         ▼
-  [2-Pass LDA & 2D FDR]──► 10-feature diagonal Fisher LDA + v0.1.11 adaptive Jeffreys / (D/T)
-        │                  q_value (peptide) & glycan_q_value (glycan) + fdr_audit
+  [2-Pass LDA & 2D FDR]──► 10-feature diagonal Fisher LDA (neutral median missing-MS1 imputation)
+        │                  + empirical D/T 2D FDR (deterministic tie-breaking) + [FDR_DIAG]
         ▼
   [Writers & Provenance]─► results.sage_glycoproteomics.tsv (50 cols)
                            matched_ions.tsv | open_pass2.tsv | glycan_composition_summary.csv
@@ -77,12 +77,12 @@ mzML / MGF / Bruker .d
 | `crates/sage/src/glycan.rs` | Top-level intact glycopeptide search orchestrator: `GlycanMode`, `GlycanSearchParameters`, `GlycanPSMRecord`, `search_spectrum_with_ms1`, N/O candidate evaluation, and matched-ion reporting. |
 | `crates/sage/src/glycan/triage.rs` | `DissociationMode` (9 modes + `as_str()` / `from_str_mode()`), 18-plex `DIAGNOSTIC_OXONIUM_IONS_18PLEX`, `OXONIUM_PHOSPHO_HEX` (`243.0269`), and `resolve_dissociation_mode()` for `auto` dispatch. |
 | `crates/sage/src/glycan/substituents.rs` | Table-driven `REGISTRY` (`8` entries: `Hex`, `HexNAc`, `Fuc`, `NeuAc`, `NeuGc`, `Xyl`, `Pho`, `Sulf`), aliases (`Ph`/`P` → `Pho`), concise single-letter parser, canonical formatter, and `CompositionParseError`. |
-| `crates/sage/src/glycan/composition.rs` | `GlycanComposition` representation, monoisotopic mass bookkeeping, N/O/truncated/entrapment checks, and N-core bleed gating (`Hex >= 3 && HexNAc >= 4`). |
-| `crates/sage/src/glycan/library.rs` | `GlycanLibraryConfig`, `resolve_library()`, built-in embedded `default_glycan_database.tsv` (`647` rows), presets (`human_serum`, `plant`, `fungal`, `viral`), custom 2-col and 8-col TSV loader, strict role/linkage validation, deterministic sorting with stable `entry_id`, and SHA-256 verification. |
+| `crates/sage/src/glycan/composition.rs` | `GlycanComposition` representation, monoisotopic mass bookkeeping, N/O/truncated/entrapment checks, N-core bleed gating (`Hex >= 3 && HexNAc >= 4`), and offset-anchored `ElementalFormula::isotope_envelope_shifted()` (`M + iso_rung`). |
+| `crates/sage/src/glycan/library.rs` | `GlycanLibraryConfig`, `resolve_library()`, built-in `default_glycan_database.tsv` (`647` rows), `human_serum` (`344`), and `11` curated Tree-of-Life static TSV presets (`mammalian_nonhuman`, `fish_amphibian`, `avian`, `viral`, `plant`, `bacterial`, `archaeal`, `insect`, `nematode`, `protist_algal`, `fungal`) with `tree_of_life_manifest.json`, custom 2-col and 8-col TSV loader, strict role/linkage validation, deterministic sorting with stable `entry_id`, and SHA-256 verification. |
 | `crates/sage/src/glycan/candidates.rs` | `YComplementaryIndex` and vectorized precursor mass-offset candidate lookup (`M_neutral - M_glycan`). |
 | `crates/sage/src/glycan/scoring.rs` | Windowed peak filtering, core `Y`-ion ladder scoring, complementary `b_i + y_{n-i}` cleavage-pair scoring, `c`/`z•` normalization, and MS1 composition-aware isotope envelope cosine scoring. |
 | `crates/sage/src/glycan/localization.rs` | Site-level localization scoring (`localization_prob`, `Level1`–`Level3`), pool-constrained Core-1 O-site selection, `N+O` non-sequon S/T preference over sequon `ni+2`, pairwise di-O gating (`glycan_count >= 2 && OLinked`), and explicit `"Decoy"` / `"JunctionUnlocalized"` labels. |
-| `crates/sage/src/glycan/fdr.rs` | 2-pass standardized 10-feature diagonal Fisher LDA (`decoy_p98` Pass-1 initialization), per-scan randomized `+[1, 30) Da` decoy `Y`-ion shifting support, occupancy-stratified pooling (`Multi_2+` separate only if `>= 100` targets and `>= 5` decoys), 2D peptide/glycan q-values using `v0.1.11` adaptive Jeffreys `(D+0.5)/(T+0.5)` vs empirical `D/T`, and `FdrAuditReport`. |
+| `crates/sage/src/glycan/fdr.rs` | 2-pass standardized 10-feature diagonal Fisher LDA (`decoy_p98` Pass-1 initialization, neutral median imputation for missing MS1 cosines), per-scan randomized `C13`-safe `+[5.5, 30.0) Da` decoy `Y`-ion shifting support, deterministic tie-breaking (`scan` → `peptide` → `glycan_composition`), occupancy-stratified pooling, standard empirical `D/T` 2D peptide/glycan q-values, `[FDR_DIAG]` debug tracing, and `FdrAuditReport`. |
 | `crates/sage/src/glycan/open_search.rs` | Pass-2 open-delta search for unidentified oxonium-positive spectra, preserving real `dissociation_mode` and disambiguating the `0.0095 Da` `Pho` (`79.9663 Da`) vs `Sulf` (`79.9568 Da`) mass split. |
 | `crates/sage/src/glycan/preflight.rs` | `ProteomeStats`, `PreflightVerdict`, `PreflightEstimate`, `estimate_search_budget()`, memory ceiling resolution (`SAGE_GLYCO_MEMORY_BUDGET_MB` or 75% host RAM via `sysinfo 0.29`), and unsupported-modification warnings. |
 | `crates/sage/src/glycan/unassigned.rs` | `EarlyGateOutcome`, `UnassignedCategory` (`8` mutually exclusive variants), `GlycanTier` (`G0–G3`), `PeptideTier` (`P0–P3`), `SignalObservability`, `FragmentFamilies::resolve_for_regime`, `AttachmentClass`, `KillingGate`, `CauseCode`, `NearMissCandidate`, `UnassignedEvidence`, pure `classify()`, `UnassignedRow::from_evidence`, `FalseEvidenceControl`, `jeffreys_rate_ceil_5dp()`, and `DenominatorSummary`. |
@@ -97,7 +97,7 @@ mzML / MGF / Bruker .d
 | `crates/sage-cli/src/unassigned_writer.rs` | Streaming, scan-sorted, per-`(file, regime)` writer for `results.sage_glycoproteomics.unassigned_spectra.tsv` (`29` columns) and `results.sage_glycoproteomics.unassigned_summary.json`. |
 | `crates/sage-cli/src/checkpoint.rs` | Atomic multi-file progress checkpointing (`glyco_checkpoint.json`) backing `--resume`. |
 | `crates/sage-cli/src/output.rs` | Upstream Sage TSV/Parquet writer utilities. |
-| `crates/sage-cli/src/telemetry.rs` | Upstream Sage anonymous telemetry sender (opt out via `--disable-telemetry-i-dont-want-to-improve-sage`). |
+| `crates/sage-cli/src/telemetry.rs` | Upstream Sage telemetry module (**disabled by default** in `Sage-Glycoproteomics`; `--disable-telemetry-i-dont-want-to-improve-sage` retained as a compatibility no-op). |
 
 ---
 
@@ -106,7 +106,7 @@ mzML / MGF / Bruker .d
 Requires a stable Rust toolchain (with `cargo`).
 
 ```bash
-# Run full unit + integration test suite (223 tests across workspace)
+# Run full unit + integration test suite (228 tests across workspace)
 cargo test --release -j 4
 
 # Build optimized release binaries

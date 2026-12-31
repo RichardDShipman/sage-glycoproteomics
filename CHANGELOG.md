@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **Sage-Glycoproteomics** is an independent, open-source (MIT-licensed) intact N- and O-glycoproteomics fork of upstream [`lazear/sage`](https://github.com/lazear/sage) (`v0.15.0-beta.2`, commit `4a051b2`). Releases `v0.1.1`–`v0.1.9` were originally published under the prior working name `sage-glyco`.
 
+## [v0.1.13] - Unreleased
+
+### Added
+- **11 curated Tree-of-Life static glycan databases:** Replaced oversized combinatorial taxonomic grids with compact, biologically curated, GlyTouCan-stamped TSVs embedded via `include_str!` (`crates/sage/data/tree_of_life_manifest.json`): `mammalian_nonhuman` (`501`), `fish_amphibian` (`175`), `avian` (`172`, `5` NeuGc entrapment), `viral` (`130`, `4` NeuGc entrapment), `plant` (`78`, `5` sialic entrapment, zero mammalian sialyl-mucin O-glycans), `bacterial` (`76`, `76/76` GlyTouCan, `30` O-linked cores), `archaeal` (`62`), `insect` (`60`, `5` sialic entrapment), `nematode` (`53`, `3` sialic entrapment), `protist_algal` (`49`), and `fungal` (`31`, `5` sialic/fucose entrapment). `default` (`647`) and `human_serum` (`344`) remain unchanged for backward compatibility.
+- **`c` / `z` matched-ion series output:** `extract_matched_ions_for_psm()` now emits `ion_series: "c"` (`c{i}`, `c{i}+G`) and `ion_series: "z"` (`z{j}`, `z{j}+G`) rows in `results.sage_glycoproteomics.matched_ions.tsv` for `etd`, `ethcd`, `etcid`, and `ai_etd` modes (verified on `HGI_B_ethcd_n_linked`: `1,838 c` + `1,867 z`).
+- **`[FDR_DIAG]` debug tracing:** Logs top-10 ranked candidates when `pass_joint_1pct == 0 && n_t >= 50`.
+- **New regression tests (`223 → 228` workspace tests passing):** Tree-of-Life clade/isobaric invariants, FDR permutation invariance, oxonium-only negative control, `c`/`z` matched-ion emission, and offset-shifted MS1 isotope envelope recovery.
+
+### Changed
+- **Upstream telemetry disabled by default:** `sage-cli` no longer phones home to `telemetry.lazear.org` (`--disable-telemetry-i-dont-want-to-improve-sage` retained as a compatibility no-op).
+- **Standard empirical `D / T` FDR across all strata:** Replaced `v0.1.11` Jeffreys `(D + 0.5) / (T + 0.5)` continuity correction to match upstream `lazear/sage`, `pGlyco3`, and `MetaMorpheus` (recovers `timsTOF_1691_both` `0 → 38` and `HGI_B_ethcd_n_linked` `75 → 102`, with `0` entrapment across all 13 benchmark runs; `q0_target_fraction` and `entrapment_hits` reported honestly in `run_metadata.json`).
+
+### Fixed
+- **1:1 reversed-sequon decoy symmetry:** Decoy peptides now use `has_reversed_sequon()` only (not `has_consensus_or_reversed_sequon()`), eliminating ~2× decoy database inflation.
+- **Single-energy `HCD` oxonium triage:** Relaxed `DissociationMode::Hcd` to `ox_count >= 1 || ox_quiet_count >= 2 || ox_int_frac >= 0.005` (`SceHcd` unchanged at `>= 2`).
+- **MS1 isotope-envelope anchoring & neutral LDA imputation:** Added stack-only `ElementalFormula::isotope_envelope_shifted(&self, offset: i32)` anchored at `M + iso_rung` (offset-stratified cosine medians within `< 0.02` across `aAGP_tryp` `0.0147`, `aAGP_chymo` `0.0010` on offsets `0–2`, and `timsTOF_1002` `0.0171`), and replaced missing-MS1 `0.0` LDA encoding with the stratum median of available cosines.
+- **`C13`-safe decoy glycan Y-ladder shift:** Moved `decoy_shift_da` from `[1.0, 30.0)` to `[5.5, 30.0)` Da to avoid `1×C13..5×C13` isotope ladder collisions.
+- **Deterministic FDR tie-breaking:** Added `scan` → `peptide` → `glycan_composition` tie-breakers to all three `fdr.rs` sorts.
+- Updated stale `tests/config-cli.json` (`decoy_prefix` → `decoy_tag`; removed legacy `fragment_min_mz` / `fragment_max_mz`).
+
 ## [v0.1.12] - 2026-12-30
 
 ### Added
