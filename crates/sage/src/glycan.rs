@@ -4638,4 +4638,68 @@ mod tests {
         };
         assert_eq!(auto_mode.experimental_features_active(), vec!["fragmentation_mode:auto"]);
     }
+
+    #[test]
+    fn test_oxonium_only_spectrum_rejected_without_core_or_backbone() {
+        let comp = GlycanComposition::new(5, 2, 0, 0);
+        let glycan_mass = comp.monoisotopic_mass();
+        let pep_seq = "PEPTIDENSSTLR";
+        let pep_mass: f64 = pep_seq.bytes().map(RustGlycoSearchEngine::aa_residue_mass).sum::<f64>() + 18.010564684;
+        let proton = crate::mass::PROTON as f64;
+        let prec_mz = ((pep_mass + glycan_mass) / 2.0 + proton) as f32;
+        let glycan_entry = vec![(comp, glycan_mass, comp.to_verbose_string(), "High-mannose", GlycanRole::Target)];
+        let engine = RustGlycoSearchEngine {
+            params: GlycanSearchParameters {
+                mode: GlycanMode::NLinked,
+                fragmentation_mode: DissociationMode::Hcd,
+                oxonium_triage: true,
+                require_core_fragments: true,
+                min_oxonium_intensity: 0.01,
+                min_fragment_score: 5.0,
+                min_total_score: 10.0,
+                ..Default::default()
+            },
+            glycans: glycan_entry.clone(),
+            glycan_linkages: vec![library::LinkageClass::N],
+            peptides: vec![IndexedGlycoPeptide {
+                mass: pep_mass,
+                sequence: pep_seq.to_string(),
+                proteins: "P00001".to_string(),
+                decoy: false,
+                site_index: 6,
+                is_junction_sequon: false,
+            }],
+            o_peptides: Vec::new(),
+            y_index: candidates::YComplementaryIndex::build(&glycan_entry),
+            glytoucan_map: std::collections::HashMap::new(),
+            glycan_entries: Vec::new(),
+            library_report: library::LibraryLoadReport::default(),
+            multi_pairs: Vec::new(),
+        };
+        // Intense oxonium-only spectrum (zero Y0/Y1 core ions and zero b/y backbone ions)
+        let ox_mzs: [f64; 8] = [138.055, 168.066, 186.076, 204.0867, 274.092, 292.1027, 366.1395, 657.2349];
+        let spec = crate::spectrum::ProcessedSpectrum {
+            level: 2,
+            id: "ox_only_1".into(),
+            file_id: 0,
+            scan_start_time: 1.0,
+            ion_injection_time: 1.0,
+            precursors: vec![crate::spectrum::Precursor {
+                mz: prec_mz,
+                charge: Some(2),
+                intensity: Some(10000.0),
+                ..Default::default()
+            }],
+            masses: ox_mzs.iter().map(|&mz| (mz - proton) as f32).collect(),
+            intensities: vec![10000.0; ox_mzs.len()],
+            total_ion_current: 80000.0,
+            charges: vec![1; ox_mzs.len()],
+            mobilities: Vec::new(),
+        };
+        let outcome = engine.search_spectrum(&spec, "ox_only.mgf");
+        assert!(
+            outcome.psm.is_none(),
+            "oxonium-only spectrum must never produce a PSM without core Y or backbone evidence"
+        );
+    }
 }
